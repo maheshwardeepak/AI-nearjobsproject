@@ -14,6 +14,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
 import java.net.URI;
@@ -73,6 +74,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemDetail> handleNoHandler(final NoHandlerFoundException ex,
                                                          final HttpServletRequest req) {
         return build(HttpStatus.NOT_FOUND, "not_found", "Resource not found.", req, null);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(final MethodArgumentTypeMismatchException ex,
+                                                            final HttpServletRequest req) {
+        final String msg = String.format("Parameter '%s' has invalid value '%s'",
+                ex.getName(), String.valueOf(ex.getValue()));
+        return build(HttpStatus.BAD_REQUEST, "type_mismatch", msg, req, null);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
