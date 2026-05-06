@@ -1,13 +1,12 @@
 package com.nearjobs.common.exception;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nearjobs.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,10 +17,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Exercises {@link GlobalExceptionHandler} via a tiny test-only controller so
  * we can assert that domain exceptions become RFC-7807 problem+json envelopes.
  */
-@SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-class GlobalExceptionHandlerTest {
+class GlobalExceptionHandlerTest extends AbstractIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;

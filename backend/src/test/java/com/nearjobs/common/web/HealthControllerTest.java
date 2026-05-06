@@ -1,10 +1,9 @@
 package com.nearjobs.common.web;
 
+import com.nearjobs.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,10 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Verifies the public {@code /api/v1/health} endpoint returns expected payload
  * and is reachable without authentication.
  */
-@SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-class HealthControllerTest {
+class HealthControllerTest extends AbstractIntegrationTest {
 
     @Autowired MockMvc mvc;
 

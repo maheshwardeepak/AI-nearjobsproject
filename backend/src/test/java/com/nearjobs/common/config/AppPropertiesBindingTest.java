@@ -1,9 +1,8 @@
 package com.nearjobs.common.config;
 
+import com.nearjobs.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -11,9 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Confirms {@link AppProperties} binds correctly under the test profile, which
  * implicitly verifies all sub-records (Cors, Jwt, Otp, …) are wired up.
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class AppPropertiesBindingTest {
+class AppPropertiesBindingTest extends AbstractIntegrationTest {
 
     @Autowired AppProperties props;
 

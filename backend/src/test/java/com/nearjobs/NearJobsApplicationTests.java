@@ -1,21 +1,17 @@
 package com.nearjobs;
 
+import com.nearjobs.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.context.ApplicationContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Sanity test that the Spring application context boots successfully under
- * the {@code test} profile. Catches misconfigured beans, missing properties,
- * and broken imports as early as possible in CI.
+ * Sanity check that the Spring application context boots successfully against
+ * the Testcontainers PostGIS+Redis stack.
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class NearJobsApplicationTests {
+class NearJobsApplicationTests extends AbstractIntegrationTest {
 
     @Autowired ApplicationContext context;
 

@@ -1,7 +1,12 @@
 -- =====================================================================
 -- V1__init.sql
--- NearJobs baseline schema: extensions, enums, core tables, FKs, indexes,
--- triggers. PostgreSQL 16 + PostGIS 3.4.
+-- NearJobs baseline schema: extensions, enum-style CHECK constraints,
+-- core tables, FKs, indexes, triggers. PostgreSQL 16 + PostGIS 3.4.
+--
+-- Note on enums: we use VARCHAR + CHECK constraints rather than native
+-- Postgres ENUM types. This keeps the JPA entity mapping portable
+-- (EnumType.STRING) and lets us introduce new enum values via a regular
+-- migration instead of a special ALTER TYPE migration.
 -- =====================================================================
 
 -- ---- Extensions ----
@@ -10,28 +15,6 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "postgis";
 CREATE EXTENSION IF NOT EXISTS "btree_gin";
 CREATE EXTENSION IF NOT EXISTS "pg_trgm";
-
--- ---- Enums ----
-CREATE TYPE user_role        AS ENUM ('JOBSEEKER', 'EMPLOYER', 'ADMIN');
-CREATE TYPE user_status      AS ENUM ('ACTIVE', 'SUSPENDED', 'DELETED');
-CREATE TYPE availability     AS ENUM ('IMMEDIATE', 'WITHIN_15_DAYS', 'WITHIN_30_DAYS', 'FLEXIBLE');
-CREATE TYPE company_size     AS ENUM ('SOLO', 'SMALL', 'MEDIUM', 'LARGE', 'ENTERPRISE');
-CREATE TYPE job_type         AS ENUM ('FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP', 'GIG', 'FREELANCE');
-CREATE TYPE work_mode        AS ENUM ('ONSITE', 'REMOTE', 'HYBRID');
-CREATE TYPE salary_period    AS ENUM ('HOURLY', 'DAILY', 'MONTHLY', 'YEARLY');
-CREATE TYPE job_status       AS ENUM ('DRAFT', 'PENDING_REVIEW', 'ACTIVE', 'PAUSED', 'CLOSED', 'REJECTED');
-CREATE TYPE application_status AS ENUM (
-    'SUBMITTED', 'VIEWED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'REJECTED', 'HIRED', 'WITHDRAWN'
-);
-CREATE TYPE notification_type AS ENUM (
-    'APPLICATION_RECEIVED', 'APPLICATION_STATUS_CHANGED', 'JOB_MATCH',
-    'JOB_APPROVED', 'JOB_REJECTED', 'ACCOUNT_VERIFIED', 'SYSTEM'
-);
-CREATE TYPE notification_channel AS ENUM ('IN_APP', 'EMAIL', 'SMS', 'PUSH');
-CREATE TYPE otp_purpose      AS ENUM ('LOGIN', 'REGISTER', 'RESET_PASSWORD', 'VERIFY_EMAIL', 'VERIFY_PHONE');
-CREATE TYPE report_target    AS ENUM ('JOB', 'USER', 'APPLICATION');
-CREATE TYPE report_reason    AS ENUM ('SPAM', 'FRAUD', 'INAPPROPRIATE', 'MISLEADING', 'OTHER');
-CREATE TYPE report_status    AS ENUM ('OPEN', 'REVIEWING', 'RESOLVED', 'DISMISSED');
 
 -- =====================================================================
 -- Helpers
@@ -53,8 +36,8 @@ CREATE TABLE users (
     email                VARCHAR(255)    UNIQUE,
     password_hash        VARCHAR(255),
     full_name            VARCHAR(120),
-    role                 user_role       NOT NULL,
-    status               user_status     NOT NULL DEFAULT 'ACTIVE',
+    role                 VARCHAR(20)     NOT NULL,
+    status               VARCHAR(20)     NOT NULL DEFAULT 'ACTIVE',
     phone_verified       BOOLEAN         NOT NULL DEFAULT FALSE,
     email_verified       BOOLEAN         NOT NULL DEFAULT FALSE,
     profile_picture_url  VARCHAR(500),
@@ -62,7 +45,9 @@ CREATE TABLE users (
     notification_prefs   JSONB           NOT NULL DEFAULT '{"email":true,"sms":true,"push":false,"in_app":true}'::jsonb,
     created_at           TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
-    last_login_at        TIMESTAMPTZ
+    last_login_at        TIMESTAMPTZ,
+    CONSTRAINT chk_users_role   CHECK (role   IN ('JOBSEEKER','EMPLOYER','ADMIN')),
+    CONSTRAINT chk_users_status CHECK (status IN ('ACTIVE','SUSPENDED','DELETED'))
 );
 CREATE INDEX idx_users_role           ON users (role);
 CREATE INDEX idx_users_status         ON users (status);
@@ -91,10 +76,12 @@ CREATE TABLE jobseeker_profiles (
     expected_salary_min   NUMERIC(12,2),
     expected_salary_max   NUMERIC(12,2),
     resume_url            VARCHAR(500),
-    availability          availability NOT NULL DEFAULT 'FLEXIBLE',
+    availability          VARCHAR(20)  NOT NULL DEFAULT 'FLEXIBLE',
     languages             TEXT[]       NOT NULL DEFAULT ARRAY['en']::TEXT[],
     created_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_jobseeker_availability
+        CHECK (availability IN ('IMMEDIATE','WITHIN_15_DAYS','WITHIN_30_DAYS','FLEXIBLE')),
     CONSTRAINT chk_jobseeker_salary
         CHECK (expected_salary_min IS NULL OR expected_salary_max IS NULL
                OR expected_salary_max >= expected_salary_min)
@@ -113,7 +100,7 @@ CREATE TABLE employer_profiles (
     user_id                  UUID         NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
     company_name             VARCHAR(200) NOT NULL,
     company_logo_url         VARCHAR(500),
-    company_size             company_size,
+    company_size             VARCHAR(20),
     industry                 VARCHAR(120),
     website                  VARCHAR(255),
     description              TEXT,
@@ -127,7 +114,9 @@ CREATE TABLE employer_profiles (
     country                  VARCHAR(120),
     pincode                  VARCHAR(20),
     created_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    updated_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_employer_size
+        CHECK (company_size IS NULL OR company_size IN ('SOLO','SMALL','MEDIUM','LARGE','ENTERPRISE'))
 );
 CREATE INDEX idx_employer_location ON employer_profiles USING GIST (primary_location);
 CREATE INDEX idx_employer_verified ON employer_profiles (verified);
@@ -148,13 +137,13 @@ CREATE TABLE jobs (
     responsibilities   TEXT,
     requirements       TEXT,
     skills_required    TEXT[]          NOT NULL DEFAULT ARRAY[]::TEXT[],
-    job_type           job_type        NOT NULL,
-    work_mode          work_mode       NOT NULL DEFAULT 'ONSITE',
+    job_type           VARCHAR(20)     NOT NULL,
+    work_mode          VARCHAR(20)     NOT NULL DEFAULT 'ONSITE',
     experience_min     INT             NOT NULL DEFAULT 0  CHECK (experience_min >= 0),
     experience_max     INT             NOT NULL DEFAULT 50 CHECK (experience_max >= experience_min),
     salary_min         NUMERIC(12,2),
     salary_max         NUMERIC(12,2),
-    salary_period      salary_period   NOT NULL DEFAULT 'MONTHLY',
+    salary_period      VARCHAR(20)     NOT NULL DEFAULT 'MONTHLY',
     currency           VARCHAR(3)      NOT NULL DEFAULT 'INR',
     location           GEOGRAPHY(POINT, 4326) NOT NULL,
     address            VARCHAR(500),
@@ -163,7 +152,7 @@ CREATE TABLE jobs (
     country            VARCHAR(120),
     pincode            VARCHAR(20),
     vacancies          INT             NOT NULL DEFAULT 1 CHECK (vacancies >= 1),
-    status             job_status      NOT NULL DEFAULT 'PENDING_REVIEW',
+    status             VARCHAR(20)     NOT NULL DEFAULT 'PENDING_REVIEW',
     moderation_notes   TEXT,
     expires_at         TIMESTAMPTZ,
     view_count         BIGINT          NOT NULL DEFAULT 0,
@@ -177,7 +166,16 @@ CREATE TABLE jobs (
     created_at         TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     published_at       TIMESTAMPTZ,
-    CONSTRAINT chk_jobs_salary CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_max >= salary_min)
+    CONSTRAINT chk_jobs_type
+        CHECK (job_type IN ('FULL_TIME','PART_TIME','CONTRACT','INTERNSHIP','GIG','FREELANCE')),
+    CONSTRAINT chk_jobs_work_mode
+        CHECK (work_mode IN ('ONSITE','REMOTE','HYBRID')),
+    CONSTRAINT chk_jobs_period
+        CHECK (salary_period IN ('HOURLY','DAILY','MONTHLY','YEARLY')),
+    CONSTRAINT chk_jobs_status
+        CHECK (status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','CLOSED','REJECTED')),
+    CONSTRAINT chk_jobs_salary
+        CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_max >= salary_min)
 );
 CREATE INDEX idx_jobs_location              ON jobs USING GIST (location);
 CREATE INDEX idx_jobs_search_vector         ON jobs USING GIN (search_vector);
@@ -200,12 +198,14 @@ CREATE TABLE applications (
     cover_letter     TEXT,
     resume_url       VARCHAR(500),
     expected_salary  NUMERIC(12,2),
-    status           application_status  NOT NULL DEFAULT 'SUBMITTED',
+    status           VARCHAR(30)         NOT NULL DEFAULT 'SUBMITTED',
     status_history   JSONB               NOT NULL DEFAULT '[]'::jsonb,
     employer_notes   TEXT,
     applied_at       TIMESTAMPTZ         NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ         NOT NULL DEFAULT NOW(),
-    CONSTRAINT uniq_application UNIQUE (job_id, jobseeker_id)
+    CONSTRAINT uniq_application UNIQUE (job_id, jobseeker_id),
+    CONSTRAINT chk_applications_status
+        CHECK (status IN ('SUBMITTED','VIEWED','SHORTLISTED','INTERVIEW_SCHEDULED','REJECTED','HIRED','WITHDRAWN'))
 );
 CREATE INDEX idx_applications_jobseeker      ON applications (jobseeker_id);
 CREATE INDEX idx_applications_job            ON applications (job_id);
@@ -252,14 +252,19 @@ CREATE INDEX idx_saved_jobs_seeker ON saved_jobs (jobseeker_id);
 CREATE TABLE notifications (
     id          UUID                 PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id     UUID                 NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    type        notification_type    NOT NULL,
+    type        VARCHAR(40)          NOT NULL,
     title       VARCHAR(200)         NOT NULL,
     body        TEXT,
     payload     JSONB                NOT NULL DEFAULT '{}'::jsonb,
-    channel     notification_channel NOT NULL DEFAULT 'IN_APP',
+    channel     VARCHAR(20)          NOT NULL DEFAULT 'IN_APP',
     delivered   BOOLEAN              NOT NULL DEFAULT FALSE,
     read_at     TIMESTAMPTZ,
-    created_at  TIMESTAMPTZ          NOT NULL DEFAULT NOW()
+    created_at  TIMESTAMPTZ          NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_notif_type
+        CHECK (type IN ('APPLICATION_RECEIVED','APPLICATION_STATUS_CHANGED','JOB_MATCH',
+                        'JOB_APPROVED','JOB_REJECTED','ACCOUNT_VERIFIED','SYSTEM')),
+    CONSTRAINT chk_notif_channel
+        CHECK (channel IN ('IN_APP','EMAIL','SMS','PUSH'))
 );
 CREATE INDEX idx_notifications_user_unread
     ON notifications (user_id, created_at DESC)
@@ -274,14 +279,15 @@ CREATE TABLE otp_tokens (
     phone         VARCHAR(15),
     email         VARCHAR(255),
     code_hash     VARCHAR(255) NOT NULL,
-    purpose       otp_purpose  NOT NULL,
+    purpose       VARCHAR(20)  NOT NULL,
     attempts      INT          NOT NULL DEFAULT 0,
     max_attempts  INT          NOT NULL DEFAULT 5,
     expires_at    TIMESTAMPTZ  NOT NULL,
     consumed_at   TIMESTAMPTZ,
     ip_address    VARCHAR(45),
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_otp_target CHECK (phone IS NOT NULL OR email IS NOT NULL)
+    CONSTRAINT chk_otp_target  CHECK (phone IS NOT NULL OR email IS NOT NULL),
+    CONSTRAINT chk_otp_purpose CHECK (purpose IN ('LOGIN','REGISTER','RESET_PASSWORD','VERIFY_EMAIL','VERIFY_PHONE'))
 );
 CREATE INDEX idx_otp_phone    ON otp_tokens (phone);
 CREATE INDEX idx_otp_email    ON otp_tokens (email);
@@ -309,15 +315,18 @@ CREATE INDEX idx_refresh_expires   ON refresh_tokens (expires_at);
 CREATE TABLE reports (
     id           UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
     reporter_id  UUID           NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    target_type  report_target  NOT NULL,
+    target_type  VARCHAR(20)    NOT NULL,
     target_id    UUID           NOT NULL,
-    reason       report_reason  NOT NULL,
+    reason       VARCHAR(20)    NOT NULL,
     details      TEXT,
-    status       report_status  NOT NULL DEFAULT 'OPEN',
+    status       VARCHAR(20)    NOT NULL DEFAULT 'OPEN',
     admin_notes  TEXT,
     resolved_by  UUID           REFERENCES users(id) ON DELETE SET NULL,
     created_at   TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
-    resolved_at  TIMESTAMPTZ
+    resolved_at  TIMESTAMPTZ,
+    CONSTRAINT chk_reports_target CHECK (target_type IN ('JOB','USER','APPLICATION')),
+    CONSTRAINT chk_reports_reason CHECK (reason      IN ('SPAM','FRAUD','INAPPROPRIATE','MISLEADING','OTHER')),
+    CONSTRAINT chk_reports_status CHECK (status      IN ('OPEN','REVIEWING','RESOLVED','DISMISSED'))
 );
 CREATE INDEX idx_reports_status      ON reports (status, created_at);
 CREATE INDEX idx_reports_target      ON reports (target_type, target_id);
