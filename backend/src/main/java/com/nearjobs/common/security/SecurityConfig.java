@@ -84,6 +84,10 @@ public class SecurityConfig {
                         .maxAgeInSeconds(31536000)))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                // Defence-in-depth: every /admin/** route requires the ADMIN role at the
+                // URL layer in addition to the @PreAuthorize on the controller. If a future
+                // refactor accidentally drops the @PreAuthorize, this gate still holds.
+                .requestMatchers(props.api().basePath() + "/admin/**").hasRole("ADMIN")
                 .requestMatchers(
                         "/actuator/health/**",
                         "/actuator/info",

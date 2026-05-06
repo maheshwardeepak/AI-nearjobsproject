@@ -26,4 +26,5 @@ public interface ApplicationRepository extends JpaRepository<Application, UUID> 
 
     long countByJobId(UUID jobId);
     long countByJobseekerId(UUID jobseekerId);
+    long countByStatus(ApplicationStatus status);
 }

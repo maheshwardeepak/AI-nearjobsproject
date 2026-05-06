@@ -26,6 +26,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Page<User> findByRole(UserRole role, Pageable pageable);
     Page<User> findByStatus(UserStatus status, Pageable pageable);
+    long countByRole(UserRole role);
+    long countByStatus(UserStatus status);
 
     @Query("""
            select u from User u

@@ -14,4 +14,5 @@ public interface EmployerProfileRepository extends JpaRepository<EmployerProfile
     Optional<EmployerProfile> findByUserId(UUID userId);
     boolean existsByUserId(UUID userId);
     Page<EmployerProfile> findByVerified(boolean verified, Pageable pageable);
+    long countByVerified(boolean verified);
 }

@@ -28,6 +28,8 @@ public interface JobRepository extends JpaRepository<Job, UUID>, JobSearchReposi
 
     long countByEmployerIdAndStatus(UUID employerId, JobStatus status);
 
+    long countByStatus(JobStatus status);
+
     @Modifying
     @Query("update Job j set j.viewCount = j.viewCount + 1 where j.id = :id")
     int incrementViewCount(@Param("id") UUID id);
