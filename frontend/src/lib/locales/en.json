@@ -9,13 +9,22 @@
     "login":      "Sign in",
     "register":   "Sign up",
     "dashboard":  "Dashboard",
-    "logout":     "Sign out"
+    "logout":     "Sign out",
+    "notifications": "Notifications"
   },
   "home": {
     "heroTitle":   "Work that's close to home.",
     "heroSubtitle":"NearJobs connects you with verified employers within walking distance — or anywhere you choose.",
     "ctaFindJobs": "Find jobs near me",
     "ctaPostJob":  "Post a job"
+  },
+  "common": {
+    "save":   "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "edit":   "Edit",
+    "back":   "Back",
+    "loading":"Loading…"
   },
   "errors": {
     "generic":      "Something went wrong. Please try again.",

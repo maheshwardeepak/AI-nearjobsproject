@@ -9,13 +9,22 @@
     "login":      "साइन इन",
     "register":   "साइन अप",
     "dashboard":  "डैशबोर्ड",
-    "logout":     "लॉग आउट"
+    "logout":     "लॉग आउट",
+    "notifications": "सूचनाएँ"
   },
   "home": {
     "heroTitle":   "घर के पास का काम।",
     "heroSubtitle":"NearJobs आपको पास के सत्यापित नियोक्ताओं से जोड़ता है।",
     "ctaFindJobs": "पास की नौकरियाँ खोजें",
     "ctaPostJob":  "नौकरी पोस्ट करें"
+  },
+  "common": {
+    "save":   "सेव",
+    "cancel": "रद्द करें",
+    "delete": "डिलीट",
+    "edit":   "एडिट",
+    "back":   "वापस",
+    "loading":"लोड हो रहा है…"
   },
   "errors": {
     "generic":      "कुछ गलत हो गया। कृपया पुनः प्रयास करें।",
