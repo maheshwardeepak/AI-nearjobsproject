@@ -34,8 +34,9 @@
         <caffeine.version>3.1.8</caffeine.version>
         <mapstruct.version>1.5.5.Final</mapstruct.version>
         <owasp-sanitizer.version>20240325.1</owasp-sanitizer.version>
-        <testcontainers.version>1.19.7</testcontainers.version>
-        <jacoco.version>0.8.12</jacoco.version>
+        <testcontainers.version>1.20.6</testcontainers.version>
+        <jacoco.version>0.8.14</jacoco.version>
+        <flyway.version>10.10.0</flyway.version>
     </properties>
 
     <dependencies>
@@ -86,10 +87,12 @@
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
+            <version>${flyway.version}</version>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
+            <version>${flyway.version}</version>
         </dependency>
 
         <!-- Geospatial -->

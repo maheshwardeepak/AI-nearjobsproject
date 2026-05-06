@@ -44,7 +44,7 @@ class JobValidatorTest {
                 "T", "D", null, null, null,
                 JobType.FULL_TIME, WorkMode.ONSITE,
                 10, 2, null, null, SalaryPeriod.MONTHLY, "INR",
-                new GeoPoint(0,0), null,null,null,null,null, 1, null);
+                new GeoPoint(0.0,0.0), null,null,null,null,null, 1, null);
         assertThatThrownBy(() -> validator.validate(req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("experienceMax");
@@ -58,7 +58,7 @@ class JobValidatorTest {
                 0, 5,
                 BigDecimal.valueOf(80_000), BigDecimal.valueOf(50_000),
                 SalaryPeriod.MONTHLY, "INR",
-                new GeoPoint(0,0), null,null,null,null,null, 1, null);
+                new GeoPoint(0.0,0.0), null,null,null,null,null, 1, null);
         assertThatThrownBy(() -> validator.validate(req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("salaryMax");
@@ -82,7 +82,7 @@ class JobValidatorTest {
                 "T", "D", null, null, null,
                 JobType.FULL_TIME, WorkMode.ONSITE,
                 0, 5, null, null, SalaryPeriod.MONTHLY, "INR",
-                new GeoPoint(0,0), null,null,null,null,null,
+                new GeoPoint(0.0,0.0), null,null,null,null,null,
                 1, OffsetDateTime.now().minusDays(1));
         assertThatThrownBy(() -> validator.validate(req))
                 .isInstanceOf(BadRequestException.class)

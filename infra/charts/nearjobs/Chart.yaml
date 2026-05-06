@@ -1,0 +1,13 @@
+apiVersion: v2
+name: nearjobs
+description: NearJobs platform — backend, frontend, dependencies (Postgres+PostGIS, Redis).
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - jobs
+  - geospatial
+  - marketplace
+maintainers:
+  - name: NearJobs Engineering
+    email: eng@nearjobs.local

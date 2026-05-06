@@ -1,0 +1,97 @@
+# =====================================================================
+# NearJobs - production-like compose stack (single host).
+# For Kubernetes deployment use the manifests in infra/k8s or the Helm
+# chart in infra/charts/nearjobs.
+#
+# Differences from docker-compose.yml:
+#   - No mailhog / minio (real SMTP and S3 expected via env)
+#   - All ports bound to 127.0.0.1 except Nginx
+#   - Resource limits + restart=always
+# =====================================================================
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB:       ${POSTGRES_DB}
+      POSTGRES_USER:     ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes:
+      - redis-data:/data
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/nearjobs/backend:latest}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_started }
+    environment:
+      APP_ENV: prod
+      DATABASE_URL:      jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      POSTGRES_USER:     ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST:        redis
+      REDIS_PASSWORD:    ${REDIS_PASSWORD}
+      SMTP_HOST:         ${SMTP_HOST}
+      SMTP_PORT:         ${SMTP_PORT:-587}
+      SMTP_USERNAME:     ${SMTP_USERNAME}
+      SMTP_PASSWORD:     ${SMTP_PASSWORD}
+      MAIL_FROM:         ${MAIL_FROM}
+      S3_ENDPOINT:       ${S3_ENDPOINT}
+      S3_ACCESS_KEY:     ${S3_ACCESS_KEY}
+      S3_SECRET_KEY:     ${S3_SECRET_KEY}
+      S3_BUCKET:         ${S3_BUCKET}
+      JWT_SECRET:        ${JWT_SECRET}
+      CORS_ALLOWED_ORIGINS: ${FRONTEND_BASE_URL}
+      SMS_PROVIDER:      twilio
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID}
+      TWILIO_AUTH_TOKEN:  ${TWILIO_AUTH_TOKEN}
+      TWILIO_FROM:        ${TWILIO_FROM}
+      SENTRY_DSN:         ${SENTRY_DSN}
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 1500M
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-ghcr.io/nearjobs/frontend:latest}
+    depends_on:
+      - backend
+    restart: always
+
+  nginx:
+    image: nginx:1.27-alpine
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${TLS_DIR:-./nginx/tls}:/etc/nginx/tls:ro
+    restart: always
+
+volumes:
+  postgres-data:
+  redis-data:

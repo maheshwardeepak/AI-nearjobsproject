@@ -1,0 +1,77 @@
+# Default values for the NearJobs umbrella chart.
+# Override per-environment with -f values-staging.yaml / values-prod.yaml.
+
+global:
+  domain: nearjobs.example.com
+
+backend:
+  image:
+    repository: ghcr.io/nearjobs/backend
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests: { cpu: "250m", memory: "512Mi" }
+    limits:   { cpu: "2",    memory: "1500Mi" }
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilization: 70
+
+frontend:
+  image:
+    repository: ghcr.io/nearjobs/frontend
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests: { cpu: "20m",  memory: "64Mi" }
+    limits:   { cpu: "200m", memory: "256Mi" }
+
+postgres:
+  image: postgis/postgis:16-3.4
+  storageSize: 20Gi
+  resources:
+    requests: { cpu: "200m", memory: "512Mi" }
+    limits:   { cpu: "2",    memory: "2Gi" }
+
+redis:
+  image: redis:7-alpine
+  resources:
+    requests: { cpu: "50m",  memory: "128Mi" }
+    limits:   { cpu: "500m", memory: "512Mi" }
+
+ingress:
+  enabled: true
+  className: nginx
+  tls:
+    enabled: true
+    secretName: nearjobs-tls
+  certManager:
+    issuer: letsencrypt-prod
+
+config:
+  appEnv: prod
+  databaseName: nearjobs
+  databaseUser: nearjobs
+  s3Endpoint: https://s3.amazonaws.com
+  s3Bucket: nearjobs-prod
+  s3Region: ap-south-1
+  s3PathStyle: "false"
+  smtpHost: smtp.example.com
+  smtpPort: "587"
+  smtpUsername: no-reply
+  mailFrom: no-reply@nearjobs.example.com
+  smsProvider: twilio
+  twilioFrom: "+10000000000"
+  prometheusEnabled: "true"
+
+# Sensitive values — must be overridden or supplied via External Secrets.
+secrets:
+  postgresPassword: REPLACE_ME
+  redisPassword:    REPLACE_ME
+  jwtSecret:        REPLACE_ME
+  s3SecretKey:      REPLACE_ME
+  twilioAuthToken:  REPLACE_ME
+  smtpPassword:     REPLACE_ME

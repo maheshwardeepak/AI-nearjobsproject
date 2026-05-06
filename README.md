@@ -134,6 +134,8 @@ nearjobs/
 - [Deployment runbook](docs/DEPLOYMENT.md)
 - [Security & threat model](docs/SECURITY.md)
 - [Contributing](docs/CONTRIBUTING.md)
+- [QA report](docs/QA_REPORT.md)
+- [Delivery report](docs/DELIVERY_REPORT.md)
 - [Changelog](CHANGELOG.md)
 
 ---

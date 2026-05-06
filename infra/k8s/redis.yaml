@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: nearjobs-redis
+  namespace: nearjobs
+spec:
+  selector: { app: nearjobs-redis }
+  ports: [{ port: 6379, targetPort: 6379 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nearjobs-redis
+  namespace: nearjobs
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: nearjobs-redis }
+  template:
+    metadata:
+      labels: { app: nearjobs-redis }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args:
+            - "redis-server"
+            - "--appendonly"
+            - "yes"
+            - "--requirepass"
+            - "$(REDIS_PASSWORD)"
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: nearjobs-secrets, key: REDIS_PASSWORD }
+          ports: [{ containerPort: 6379 }]
+          readinessProbe:
+            exec: { command: ["sh", "-c", "redis-cli -a $REDIS_PASSWORD ping"] }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "50m",  memory: "128Mi" }
+            limits:   { cpu: "500m", memory: "512Mi" }

@@ -33,7 +33,7 @@ public record ApplicationResponse(
                 a.getResumeUrl(),
                 a.getExpectedSalary(),
                 a.getStatus(),
-                List.copyOf(a.getStatusHistory()),
+                a.getStatusHistory() == null ? List.of() : List.copyOf(a.getStatusHistory()),
                 a.getEmployerNotes(),
                 a.getAppliedAt(),
                 a.getUpdatedAt()

@@ -25,7 +25,7 @@ public record NotificationResponse(
                 n.getType(),
                 n.getTitle(),
                 n.getBody(),
-                Map.copyOf(n.getPayload()),
+                n.getPayload() == null ? Map.of() : Map.copyOf(n.getPayload()),
                 n.getChannel(),
                 n.isDelivered(),
                 n.getReadAt(),

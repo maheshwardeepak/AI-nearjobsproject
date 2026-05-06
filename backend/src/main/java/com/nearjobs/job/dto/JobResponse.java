@@ -69,7 +69,7 @@ public record JobResponse(
                 j.getDescription(),
                 j.getResponsibilities(),
                 j.getRequirements(),
-                List.copyOf(j.getSkillsRequired()),
+                j.getSkillsRequired() == null ? List.of() : List.copyOf(j.getSkillsRequired()),
                 j.getJobType(),
                 j.getWorkMode(),
                 j.getExperienceMin(),

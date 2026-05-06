@@ -1,0 +1,89 @@
+name: deploy-prod
+
+# Production deploys are gated on a tag push (e.g. v1.0.0) and a manual approval
+# via the "production" environment so a human reviews the change first.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository_owner }}/nearjobs
+
+jobs:
+  build-push:
+    name: Build & push prod images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
+          fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-backend:${{ steps.meta.outputs.tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-backend:latest
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          push: true
+          build-args: |
+            VITE_API_BASE_URL=/api/v1
+            VITE_WS_BASE_URL=/ws
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-frontend:${{ steps.meta.outputs.tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-frontend:latest
+
+  helm-deploy:
+    name: Helm upgrade (production)
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production    # requires a reviewer in GitHub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - uses: azure/setup-kubectl@v4
+      - run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.PROD_KUBECONFIG }}" > ~/.kube/config
+          chmod 600 ~/.kube/config
+      - run: |
+          helm upgrade --install nearjobs ./infra/charts/nearjobs \
+            --namespace nearjobs --create-namespace \
+            --set backend.image.tag=${{ needs.build-push.outputs.tag }} \
+            --set frontend.image.tag=${{ needs.build-push.outputs.tag }} \
+            --set global.domain=nearjobs.example.com \
+            --set secrets.postgresPassword=$PROD_POSTGRES_PASSWORD \
+            --set secrets.redisPassword=$PROD_REDIS_PASSWORD \
+            --set secrets.jwtSecret=$PROD_JWT_SECRET \
+            --set secrets.s3SecretKey=$PROD_S3_SECRET_KEY \
+            --set secrets.twilioAuthToken=$PROD_TWILIO_AUTH_TOKEN \
+            --set secrets.smtpPassword=$PROD_SMTP_PASSWORD
+        env:
+          PROD_POSTGRES_PASSWORD: ${{ secrets.PROD_POSTGRES_PASSWORD }}
+          PROD_REDIS_PASSWORD:    ${{ secrets.PROD_REDIS_PASSWORD }}
+          PROD_JWT_SECRET:        ${{ secrets.PROD_JWT_SECRET }}
+          PROD_S3_SECRET_KEY:     ${{ secrets.PROD_S3_SECRET_KEY }}
+          PROD_TWILIO_AUTH_TOKEN: ${{ secrets.PROD_TWILIO_AUTH_TOKEN }}
+          PROD_SMTP_PASSWORD:     ${{ secrets.PROD_SMTP_PASSWORD }}

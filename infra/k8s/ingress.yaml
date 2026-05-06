@@ -1,0 +1,42 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nearjobs
+  namespace: nearjobs
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "12m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [nearjobs.example.com]
+      secretName: nearjobs-tls
+  rules:
+    - host: nearjobs.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: nearjobs-backend
+                port: { number: 8080 }
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: nearjobs-backend
+                port: { number: 8080 }
+          - path: /actuator/health
+            pathType: Prefix
+            backend:
+              service:
+                name: nearjobs-backend
+                port: { number: 8080 }
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nearjobs-frontend
+                port: { number: 8080 }

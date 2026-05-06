@@ -108,8 +108,9 @@ public class JwtService {
         try {
             final byte[] decoded = Decoders.BASE64.decode(secret);
             if (decoded.length >= 32) return decoded;
-        } catch (final IllegalArgumentException ignored) {
-            // not base64 — fall through to plaintext
+        } catch (final RuntimeException ignored) {
+            // not valid base64 (jjwt throws DecodingException, JDK throws IllegalArgumentException)
+            // — fall through to plaintext
         }
         return secret.getBytes(StandardCharsets.UTF_8);
     }

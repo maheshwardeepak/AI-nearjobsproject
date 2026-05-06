@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: nearjobs-frontend
+  namespace: nearjobs
+spec:
+  selector: { app: nearjobs-frontend }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nearjobs-frontend
+  namespace: nearjobs
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: nearjobs-frontend }
+  template:
+    metadata:
+      labels: { app: nearjobs-frontend }
+    spec:
+      containers:
+        - name: frontend
+          image: ghcr.io/nearjobs/frontend:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests: { cpu: "20m", memory: "64Mi" }
+            limits:   { cpu: "200m", memory: "256Mi" }

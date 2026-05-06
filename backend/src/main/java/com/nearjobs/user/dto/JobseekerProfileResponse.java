@@ -36,7 +36,7 @@ public record JobseekerProfileResponse(
                 p.getUser() == null ? null : p.getUser().getId(),
                 p.getHeadline(),
                 p.getBio(),
-                List.copyOf(p.getSkills()),
+                p.getSkills() == null ? List.of() : List.copyOf(p.getSkills()),
                 p.getExperienceYears(),
                 GeoUtils.fromPoint(p.getCurrentLocation()),
                 p.getAddress(),
@@ -45,12 +45,12 @@ public record JobseekerProfileResponse(
                 p.getCountry(),
                 p.getPincode(),
                 p.getPreferredRadiusKm(),
-                List.copyOf(p.getPreferredJobTypes()),
+                p.getPreferredJobTypes() == null ? List.of() : List.copyOf(p.getPreferredJobTypes()),
                 p.getExpectedSalaryMin(),
                 p.getExpectedSalaryMax(),
                 p.getResumeUrl(),
                 p.getAvailability(),
-                List.copyOf(p.getLanguages())
+                p.getLanguages() == null ? List.of() : List.copyOf(p.getLanguages())
         );
     }
 }
