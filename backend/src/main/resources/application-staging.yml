@@ -1,0 +1,13 @@
+spring:
+  jpa:
+    show-sql: false
+  flyway:
+    clean-disabled: true
+
+logging:
+  level:
+    com.nearjobs: INFO
+
+nearjobs:
+  twilio:
+    provider: twilio

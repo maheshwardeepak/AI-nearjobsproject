@@ -1,0 +1,993 @@
+{
+  "agent": "planning-architecture-agent",
+  "status": "ok",
+  "version": "1.0.0",
+  "project": {
+    "name": "NearJobs",
+    "slug": "nearjobs",
+    "stage": "production",
+    "is_mvp": false,
+    "spec_source": "/Users/nanofactory/ai-sdlc-factory/projects/nearjobs/SPEC.json"
+  },
+  "global_rules_acknowledged": [
+    "feature branch only",
+    "no direct push to main",
+    "preserve existing architecture",
+    "JUnit required for backend changes",
+    "Playwright required for UI changes",
+    "QA must pass before merge",
+    "no destructive ops without approval",
+    "no secrets/.env exposure",
+    "every agent outputs JSON first"
+  ],
+  "branch_strategy": {
+    "default_branch": "main",
+    "integration_branch": "develop",
+    "feature_branch": "feature/nearjobs-platform",
+    "phase_branches": [
+      "feature/nearjobs-foundation",
+      "feature/nearjobs-auth",
+      "feature/nearjobs-user-profiles",
+      "feature/nearjobs-jobs-geosearch",
+      "feature/nearjobs-applications",
+      "feature/nearjobs-notifications",
+      "feature/nearjobs-admin",
+      "feature/nearjobs-frontend-public",
+      "feature/nearjobs-frontend-jobseeker",
+      "feature/nearjobs-frontend-employer",
+      "feature/nearjobs-frontend-admin",
+      "feature/nearjobs-tests-e2e",
+      "feature/nearjobs-deploy"
+    ],
+    "merge_policy": "Each phase branch merges into feature/nearjobs-platform via PR with green CI + JUnit (BE) + Playwright (UI). Final PR feature/nearjobs-platform -> develop -> main (tagged release)."
+  },
+
+  "architecture_overview": {
+    "style": "Layered modular monolith (Spring Boot) + SPA (React+Vite) + PostgreSQL/PostGIS + Redis + S3-compatible object store, behind Nginx ingress on Kubernetes.",
+    "topology": {
+      "edge": "Nginx Ingress + cert-manager (TLS, HSTS)",
+      "frontend": "Static SPA served by Nginx container (Vite build)",
+      "backend": "Spring Boot REST API (stateless) + WebSocket (STOMP/SockJS) for realtime notifications",
+      "datastores": ["PostgreSQL 16 + PostGIS (primary)", "Redis 7 (cache, OTP, rate-limit, session)", "S3/MinIO (resumes, logos, avatars, KYC docs)"],
+      "async": "Spring @Async + ApplicationEvents; Spring Retry for delivery retries; future-ready for outbox + Kafka",
+      "observability": ["Prometheus", "Grafana", "Loki", "OpenTelemetry -> Tempo/Jaeger", "Sentry (backend + frontend)"]
+    },
+    "c4_l1_context": "Users (Jobseeker/Employer/Admin) -> Browser -> CDN/Nginx -> {SPA, API} -> {Postgres/PostGIS, Redis, S3, SMTP, Twilio}",
+    "c4_l2_containers": [
+      "spa (React+Vite, Nginx)",
+      "api (Spring Boot)",
+      "ws (same api process, /ws/notifications endpoint)",
+      "postgres (PostGIS)",
+      "redis",
+      "object-storage (S3/MinIO)",
+      "smtp-relay (SES/SendGrid in prod, MailHog in dev)",
+      "sms-gateway (Twilio/MSG91)"
+    ],
+    "module_boundaries": {
+      "auth": "OTP + JWT issuance, refresh rotation, password fallback, rate limiting hooks",
+      "user": "User account + JobseekerProfile + EmployerProfile",
+      "job": "Job CRUD, lifecycle, geo+full-text search, view counting, expiry scheduler",
+      "application": "Application lifecycle, pipeline, withdrawal, duplicate prevention",
+      "notification": "Multi-channel dispatch (in-app/email/SMS/WS), templates, preferences",
+      "admin": "Moderation queues, KYC verification, reports, analytics, audit log access",
+      "storage": "Presigned URL issuance, MIME/size validation, virus-scan hook",
+      "common": "Security config, exception handlers, audit aspect, rate-limit filter, validators, mappers"
+    },
+    "cross_cutting": {
+      "auth_filter": "JwtAuthenticationFilter -> SecurityContext",
+      "rate_limit": "Bucket4jFilter (Redis-backed) keyed by IP + endpoint group",
+      "audit": "@Auditable AOP aspect writes AuditLog rows for admin/auth/entity-mutation actions",
+      "tracing": "OpenTelemetry filter populates MDC (traceId, spanId, X-Request-Id)",
+      "exception": "GlobalExceptionHandler -> RFC7807 ProblemDetail JSON"
+    }
+  },
+
+  "database_design": {
+    "engine": "PostgreSQL 16 + PostGIS 3.4 + pgcrypto",
+    "migration_tool": "Flyway (forward-only, compatibility windows)",
+    "migration_files": [
+      "V1__init_extensions.sql            -- pgcrypto, postgis, citext",
+      "V2__users_and_profiles.sql         -- users, jobseeker_profile, employer_profile",
+      "V3__auth.sql                       -- otp_token, refresh_token",
+      "V4__jobs.sql                       -- job + tsvector + GIST/GIN indexes",
+      "V5__applications.sql               -- application + status_history",
+      "V6__notifications.sql              -- notification + user_notification_prefs",
+      "V7__saved_jobs.sql                 -- saved_job",
+      "V8__reports_and_audit.sql          -- report, audit_log",
+      "V9__indexes_and_constraints.sql    -- composite indexes, FKs, partial indexes",
+      "V10__functions_and_triggers.sql    -- tsvector trigger, updated_at trigger",
+      "V99__seed.sql (profile=seed)       -- demo data, idempotent ON CONFLICT DO NOTHING"
+    ],
+    "tables": [
+      {
+        "name": "users",
+        "pk": "id UUID DEFAULT gen_random_uuid()",
+        "columns": [
+          "phone VARCHAR(15) UNIQUE NOT NULL",
+          "email CITEXT UNIQUE NULL",
+          "password_hash VARCHAR(255) NULL",
+          "full_name VARCHAR(120)",
+          "role user_role NOT NULL",
+          "status user_status NOT NULL DEFAULT 'ACTIVE'",
+          "phone_verified BOOLEAN DEFAULT false",
+          "email_verified BOOLEAN DEFAULT false",
+          "profile_picture_url VARCHAR(500)",
+          "created_at TIMESTAMPTZ DEFAULT now()",
+          "updated_at TIMESTAMPTZ DEFAULT now()",
+          "last_login_at TIMESTAMPTZ NULL",
+          "deleted_at TIMESTAMPTZ NULL"
+        ],
+        "indexes": [
+          "idx_users_role_status (role, status)",
+          "idx_users_email_lower (LOWER(email)) WHERE email IS NOT NULL",
+          "idx_users_deleted_at (deleted_at) WHERE deleted_at IS NULL"
+        ],
+        "enums": {
+          "user_role": ["JOBSEEKER", "EMPLOYER", "ADMIN"],
+          "user_status": ["ACTIVE", "SUSPENDED", "DELETED"]
+        }
+      },
+      {
+        "name": "jobseeker_profile",
+        "fk": "user_id UUID UNIQUE REFERENCES users(id) ON DELETE CASCADE",
+        "columns": [
+          "headline VARCHAR(160)",
+          "bio TEXT",
+          "skills TEXT[] DEFAULT '{}'",
+          "experience_years INT",
+          "current_location GEOGRAPHY(POINT,4326)",
+          "address VARCHAR(500), city VARCHAR(120), state VARCHAR(120), country VARCHAR(120), pincode VARCHAR(12)",
+          "preferred_radius_km INT DEFAULT 10",
+          "preferred_job_types TEXT[]",
+          "expected_salary_min NUMERIC(12,2), expected_salary_max NUMERIC(12,2)",
+          "resume_url VARCHAR(500)",
+          "availability availability_t",
+          "languages TEXT[]"
+        ],
+        "indexes": [
+          "GIST idx_jobseeker_loc (current_location)",
+          "GIN  idx_jobseeker_skills (skills)",
+          "btree idx_jobseeker_city (city)"
+        ]
+      },
+      {
+        "name": "employer_profile",
+        "fk": "user_id UUID UNIQUE REFERENCES users(id) ON DELETE CASCADE",
+        "columns": [
+          "company_name VARCHAR(200) NOT NULL",
+          "company_logo_url VARCHAR(500)",
+          "company_size company_size_t",
+          "industry VARCHAR(120)",
+          "website VARCHAR(255)",
+          "description TEXT",
+          "gst_number VARCHAR(20)",
+          "verified BOOLEAN DEFAULT false",
+          "verification_documents JSONB",
+          "primary_location GEOGRAPHY(POINT,4326)",
+          "address, city, state, country, pincode"
+        ],
+        "indexes": [
+          "GIST idx_employer_loc (primary_location)",
+          "btree idx_employer_verified (verified)",
+          "btree idx_employer_company_lower (LOWER(company_name))"
+        ]
+      },
+      {
+        "name": "job",
+        "columns": [
+          "id UUID PK",
+          "employer_id UUID NOT NULL REFERENCES users(id)",
+          "title VARCHAR(200) NOT NULL",
+          "slug VARCHAR(220) UNIQUE NOT NULL",
+          "description TEXT NOT NULL",
+          "responsibilities TEXT, requirements TEXT",
+          "skills_required TEXT[] DEFAULT '{}'",
+          "job_type job_type_t NOT NULL",
+          "work_mode work_mode_t NOT NULL",
+          "experience_min INT, experience_max INT",
+          "salary_min NUMERIC(12,2), salary_max NUMERIC(12,2)",
+          "salary_period salary_period_t NOT NULL DEFAULT 'MONTHLY'",
+          "currency CHAR(3) DEFAULT 'INR'",
+          "location GEOGRAPHY(POINT,4326) NOT NULL",
+          "address, city, state, country, pincode",
+          "vacancies INT DEFAULT 1 CHECK (vacancies >= 1)",
+          "status job_status_t NOT NULL DEFAULT 'PENDING_REVIEW'",
+          "moderation_notes TEXT",
+          "expires_at TIMESTAMPTZ",
+          "view_count BIGINT DEFAULT 0",
+          "application_count INT DEFAULT 0",
+          "search_vector TSVECTOR",
+          "created_at, updated_at, published_at"
+        ],
+        "indexes": [
+          "GIST  idx_job_loc (location)",
+          "GIN   idx_job_search (search_vector)",
+          "GIN   idx_job_skills (skills_required)",
+          "btree idx_job_status_published (status, published_at DESC)",
+          "btree idx_job_employer (employer_id)",
+          "btree idx_job_expires (expires_at) WHERE status = 'ACTIVE'"
+        ],
+        "triggers": [
+          "trg_job_search_vector BEFORE INSERT/UPDATE -> setweight(to_tsvector('simple',title),'A') || setweight(to_tsvector('simple',description),'B') || setweight(to_tsvector('simple',array_to_string(skills_required,' ')),'C')",
+          "trg_job_updated_at BEFORE UPDATE -> NEW.updated_at = now()"
+        ]
+      },
+      {
+        "name": "application",
+        "columns": [
+          "id UUID PK",
+          "job_id UUID NOT NULL REFERENCES job(id) ON DELETE CASCADE",
+          "jobseeker_id UUID NOT NULL REFERENCES users(id)",
+          "cover_letter TEXT",
+          "resume_url VARCHAR(500)",
+          "expected_salary NUMERIC(12,2)",
+          "status application_status_t NOT NULL DEFAULT 'SUBMITTED'",
+          "status_history JSONB DEFAULT '[]'",
+          "employer_notes TEXT",
+          "applied_at TIMESTAMPTZ DEFAULT now()",
+          "updated_at TIMESTAMPTZ DEFAULT now()",
+          "UNIQUE (job_id, jobseeker_id)"
+        ],
+        "indexes": [
+          "idx_app_job_status (job_id, status)",
+          "idx_app_seeker_status (jobseeker_id, status)",
+          "idx_app_applied_at (applied_at DESC)"
+        ]
+      },
+      {
+        "name": "notification",
+        "columns": [
+          "id UUID PK",
+          "user_id UUID NOT NULL REFERENCES users(id)",
+          "type notification_type_t",
+          "title VARCHAR(200), body TEXT, payload JSONB",
+          "channel notification_channel_t",
+          "read_at TIMESTAMPTZ NULL",
+          "delivered BOOLEAN DEFAULT false",
+          "created_at TIMESTAMPTZ DEFAULT now()"
+        ],
+        "indexes": [
+          "idx_notif_user_unread (user_id, read_at) WHERE read_at IS NULL",
+          "idx_notif_user_created (user_id, created_at DESC)"
+        ]
+      },
+      {
+        "name": "user_notification_prefs",
+        "columns": [
+          "user_id UUID PK REFERENCES users(id)",
+          "in_app BOOLEAN DEFAULT true",
+          "email_enabled BOOLEAN DEFAULT true",
+          "sms_enabled BOOLEAN DEFAULT false",
+          "push_enabled BOOLEAN DEFAULT false",
+          "marketing_opt_in BOOLEAN DEFAULT false"
+        ]
+      },
+      {
+        "name": "otp_token",
+        "columns": [
+          "id UUID PK",
+          "phone VARCHAR(15) NULL, email CITEXT NULL",
+          "code_hash VARCHAR(255) NOT NULL",
+          "purpose otp_purpose_t NOT NULL",
+          "attempts INT DEFAULT 0",
+          "max_attempts INT DEFAULT 5",
+          "expires_at TIMESTAMPTZ NOT NULL",
+          "consumed_at TIMESTAMPTZ NULL",
+          "ip_address INET",
+          "created_at TIMESTAMPTZ DEFAULT now()",
+          "CHECK (phone IS NOT NULL OR email IS NOT NULL)"
+        ],
+        "note": "Hot path uses Redis (key=otp:{purpose}:{identifier}, 10-min TTL); DB row written for audit & abuse tracking."
+      },
+      {
+        "name": "refresh_token",
+        "columns": [
+          "id UUID PK",
+          "user_id UUID NOT NULL REFERENCES users(id)",
+          "token_hash VARCHAR(64) UNIQUE NOT NULL",
+          "device_info VARCHAR(500), ip_address INET",
+          "expires_at TIMESTAMPTZ NOT NULL",
+          "revoked_at TIMESTAMPTZ NULL",
+          "rotated_from UUID NULL REFERENCES refresh_token(id)",
+          "created_at TIMESTAMPTZ DEFAULT now()"
+        ],
+        "indexes": ["idx_rt_user (user_id)", "idx_rt_expires (expires_at)"]
+      },
+      {
+        "name": "saved_job",
+        "columns": [
+          "id UUID PK",
+          "jobseeker_id UUID REFERENCES users(id)",
+          "job_id UUID REFERENCES job(id) ON DELETE CASCADE",
+          "saved_at TIMESTAMPTZ DEFAULT now()",
+          "UNIQUE (jobseeker_id, job_id)"
+        ]
+      },
+      {
+        "name": "report",
+        "columns": [
+          "id UUID PK",
+          "reporter_id UUID REFERENCES users(id)",
+          "target_type report_target_t",
+          "target_id UUID NOT NULL",
+          "reason report_reason_t",
+          "details TEXT",
+          "status report_status_t DEFAULT 'OPEN'",
+          "admin_notes TEXT",
+          "resolved_by UUID NULL REFERENCES users(id)",
+          "created_at, resolved_at"
+        ]
+      },
+      {
+        "name": "audit_log",
+        "columns": [
+          "id BIGSERIAL PK",
+          "actor_id UUID NULL",
+          "action VARCHAR(100) NOT NULL",
+          "entity_type VARCHAR(50)",
+          "entity_id UUID",
+          "changes JSONB",
+          "ip_address INET, user_agent TEXT",
+          "created_at TIMESTAMPTZ DEFAULT now()"
+        ],
+        "indexes": [
+          "idx_audit_actor (actor_id, created_at DESC)",
+          "idx_audit_entity (entity_type, entity_id)",
+          "idx_audit_created (created_at DESC)"
+        ],
+        "partitioning": "Monthly RANGE partition on created_at (created in V8; future months auto-created via pg_partman or scheduled job)."
+      }
+    ],
+    "key_queries": {
+      "nearby_search": "SELECT j.*, ST_Distance(j.location, ST_MakePoint(:lng,:lat)::geography) AS distance_m, ts_rank_cd(j.search_vector, plainto_tsquery('simple', :q)) AS text_rank FROM job j WHERE j.status='ACTIVE' AND ST_DWithin(j.location, ST_MakePoint(:lng,:lat)::geography, :radiusM) AND (:q IS NULL OR j.search_vector @@ plainto_tsquery('simple', :q)) AND (:jobType IS NULL OR j.job_type=:jobType) ORDER BY (0.5 * (1 - LEAST(distance_m/:radiusM,1)) + 0.3 * COALESCE(text_rank,0) + 0.2 * (CASE WHEN j.published_at > now()-interval '7 days' THEN 1 ELSE 0 END)) DESC LIMIT :size OFFSET :offset",
+      "recommendations": "Skills overlap via cardinality(array(SELECT unnest(j.skills_required) INTERSECT SELECT unnest(:seekerSkills))) combined with distance + experience window.",
+      "expiry_sweep": "UPDATE job SET status='CLOSED' WHERE status='ACTIVE' AND expires_at < now()"
+    },
+    "data_retention": {
+      "audit_log": "2 years hot, then archived to S3 cold storage",
+      "otp_token": "Hard-deleted after 30 days via scheduled job",
+      "deleted_users": "Soft-delete + PII anonymization after 30 days (phone/email replaced with deterministic hash, name set to 'Deleted User')"
+    }
+  },
+
+  "api_contract": {
+    "base_path": "/api/v1",
+    "spec_format": "OpenAPI 3.1 (springdoc) at /v3/api-docs, UI at /swagger-ui.html",
+    "error_format": "RFC 7807 application/problem+json with fields: type, title, status, detail, instance, code, errors[]",
+    "pagination": "Spring Pageable: ?page=0&size=20&sort=field,DESC; response wrapper { content[], page, size, totalElements, totalPages, hasNext }",
+    "auth_header": "Authorization: Bearer <accessToken>",
+    "endpoints": [
+      {
+        "group": "auth",
+        "items": [
+          { "method": "POST", "path": "/auth/otp/request", "auth": "public", "body": "{phone?: string, email?: string, purpose: 'LOGIN'|'REGISTER'|'RESET_PASSWORD'|'VERIFY_EMAIL'|'VERIFY_PHONE'}", "responses": { "202": "{requestId, expiresInSec}", "429": "rate-limited" } },
+          { "method": "POST", "path": "/auth/otp/verify", "auth": "public", "body": "{phone?, email?, code, purpose}", "responses": { "200": "{accessToken, refreshToken, user}", "401": "invalid/expired", "423": "locked after max attempts" } },
+          { "method": "POST", "path": "/auth/register", "auth": "public", "body": "{phone, email?, fullName, role, password?}" },
+          { "method": "POST", "path": "/auth/login", "auth": "public", "body": "{phone|email, password}" },
+          { "method": "POST", "path": "/auth/refresh", "auth": "refresh-cookie or body", "body": "{refreshToken}", "behavior": "rotate-and-revoke-previous" },
+          { "method": "POST", "path": "/auth/logout", "auth": "user", "behavior": "revoke current refresh token" },
+          { "method": "POST", "path": "/auth/password/reset/request", "auth": "public" },
+          { "method": "POST", "path": "/auth/password/reset/confirm", "auth": "public" },
+          { "method": "GET",  "path": "/auth/me", "auth": "user" }
+        ]
+      },
+      {
+        "group": "users",
+        "items": [
+          { "method": "GET",   "path": "/users/me", "auth": "user" },
+          { "method": "PATCH", "path": "/users/me", "auth": "user", "body": "Partial<User>" },
+          { "method": "POST",  "path": "/users/me/avatar", "auth": "user", "type": "multipart/form-data" },
+          { "method": "DELETE","path": "/users/me", "auth": "user", "behavior": "soft-delete + anonymize after 30d" },
+          { "method": "GET",   "path": "/users/{id}", "auth": "public", "fields": "restricted public projection" }
+        ]
+      },
+      {
+        "group": "jobseekers",
+        "items": [
+          { "method": "GET",  "path": "/jobseekers/me/profile", "auth": "JOBSEEKER" },
+          { "method": "PUT",  "path": "/jobseekers/me/profile", "auth": "JOBSEEKER" },
+          { "method": "POST", "path": "/jobseekers/me/resume", "auth": "JOBSEEKER", "type": "multipart/form-data" },
+          { "method": "GET",  "path": "/jobseekers/me/applications", "auth": "JOBSEEKER", "query": "status?, page?, size?" },
+          { "method": "GET",  "path": "/jobseekers/me/saved-jobs", "auth": "JOBSEEKER" },
+          { "method": "POST", "path": "/jobseekers/me/saved-jobs/{jobId}", "auth": "JOBSEEKER" },
+          { "method": "DELETE","path": "/jobseekers/me/saved-jobs/{jobId}", "auth": "JOBSEEKER" },
+          { "method": "GET",  "path": "/jobseekers/me/recommendations", "auth": "JOBSEEKER" }
+        ]
+      },
+      {
+        "group": "employers",
+        "items": [
+          { "method": "GET",  "path": "/employers/me/profile", "auth": "EMPLOYER" },
+          { "method": "PUT",  "path": "/employers/me/profile", "auth": "EMPLOYER" },
+          { "method": "POST", "path": "/employers/me/logo", "auth": "EMPLOYER", "type": "multipart/form-data" },
+          { "method": "POST", "path": "/employers/me/verification-documents", "auth": "EMPLOYER" },
+          { "method": "GET",  "path": "/employers/me/jobs", "auth": "EMPLOYER" },
+          { "method": "GET",  "path": "/employers/me/applications", "auth": "EMPLOYER" },
+          { "method": "GET",  "path": "/employers/me/dashboard", "auth": "EMPLOYER" }
+        ]
+      },
+      {
+        "group": "jobs",
+        "items": [
+          { "method": "GET",   "path": "/jobs/search", "auth": "public", "query": "lat, lng, radiusKm, q?, jobType?, workMode?, salaryMin?, salaryMax?, skills?, page?, size?, sort?" },
+          { "method": "GET",   "path": "/jobs/{id}", "auth": "public" },
+          { "method": "GET",   "path": "/jobs/{slug}/by-slug", "auth": "public" },
+          { "method": "POST",  "path": "/jobs", "auth": "EMPLOYER", "behavior": "creates DRAFT or PENDING_REVIEW" },
+          { "method": "PUT",   "path": "/jobs/{id}", "auth": "EMPLOYER (owner)" },
+          { "method": "PATCH", "path": "/jobs/{id}/status", "auth": "EMPLOYER (owner)", "body": "{status: ACTIVE|PAUSED|CLOSED}" },
+          { "method": "DELETE","path": "/jobs/{id}", "auth": "EMPLOYER (owner) | ADMIN" },
+          { "method": "POST",  "path": "/jobs/{id}/view", "auth": "public", "behavior": "debounced increment" },
+          { "method": "GET",   "path": "/jobs/featured", "auth": "public" },
+          { "method": "GET",   "path": "/jobs/nearby", "auth": "public" }
+        ]
+      },
+      {
+        "group": "applications",
+        "items": [
+          { "method": "POST",  "path": "/jobs/{jobId}/applications", "auth": "JOBSEEKER", "body": "{coverLetter, expectedSalary, resumeUrl?}" },
+          { "method": "GET",   "path": "/applications/{id}", "auth": "owner | employer-of-job | ADMIN" },
+          { "method": "PATCH", "path": "/applications/{id}/status", "auth": "EMPLOYER (job-owner)", "body": "{status, notes}" },
+          { "method": "PATCH", "path": "/applications/{id}/withdraw", "auth": "JOBSEEKER (owner)" }
+        ]
+      },
+      {
+        "group": "notifications",
+        "items": [
+          { "method": "GET",  "path": "/notifications", "auth": "user", "query": "unreadOnly?, page?" },
+          { "method": "POST", "path": "/notifications/{id}/read", "auth": "user" },
+          { "method": "POST", "path": "/notifications/read-all", "auth": "user" },
+          { "method": "GET",  "path": "/notifications/unread-count", "auth": "user" },
+          { "method": "WS",   "path": "/ws/notifications", "auth": "JWT handshake", "protocol": "STOMP/SockJS, subscribe /user/queue/notifications" }
+        ]
+      },
+      {
+        "group": "admin",
+        "items": [
+          { "method": "GET",   "path": "/admin/users", "auth": "ADMIN" },
+          { "method": "PATCH", "path": "/admin/users/{id}/status", "auth": "ADMIN" },
+          { "method": "GET",   "path": "/admin/jobs", "auth": "ADMIN" },
+          { "method": "PATCH", "path": "/admin/jobs/{id}/moderate", "auth": "ADMIN", "body": "{decision: APPROVE|REJECT, notes}" },
+          { "method": "GET",   "path": "/admin/employers/pending-verification", "auth": "ADMIN" },
+          { "method": "PATCH", "path": "/admin/employers/{id}/verify", "auth": "ADMIN" },
+          { "method": "GET",   "path": "/admin/reports", "auth": "ADMIN" },
+          { "method": "PATCH", "path": "/admin/reports/{id}", "auth": "ADMIN" },
+          { "method": "GET",   "path": "/admin/analytics/overview", "auth": "ADMIN" },
+          { "method": "GET",   "path": "/admin/audit-logs", "auth": "ADMIN" }
+        ]
+      },
+      {
+        "group": "reports",
+        "items": [
+          { "method": "POST", "path": "/reports", "auth": "user" }
+        ]
+      },
+      {
+        "group": "uploads",
+        "items": [
+          { "method": "POST", "path": "/uploads/presigned-url", "auth": "user", "body": "{fileName, contentType, kind: RESUME|LOGO|AVATAR|DOC}", "responses": { "200": "{uploadUrl, publicUrl, key, expiresAt}" } }
+        ]
+      }
+    ],
+    "rate_limits": {
+      "global_per_ip": "100 req/min",
+      "auth_endpoints": "10 req/min per IP",
+      "otp_request": "3 per hour per phone, 5 per hour per IP",
+      "search": "60 req/min per IP",
+      "upload_presign": "30 req/min per user"
+    }
+  },
+
+  "frontend_map": {
+    "framework": "React 18 + Vite + TypeScript",
+    "routing": "react-router-dom v6 with role-aware ProtectedRoute and lazy-loaded route bundles",
+    "state": "Redux Toolkit (auth slice, ui slice) + RTK Query (api slices per domain)",
+    "i18n": "react-i18next, locales/en, locales/hi",
+    "design_system": "Tailwind + shadcn/ui (Button, Input, Dialog, Tabs, Toast, DropdownMenu, Card, Badge)",
+    "routes": [
+      { "path": "/", "component": "LandingPage", "access": "public" },
+      { "path": "/jobs", "component": "JobsSearchPage", "access": "public" },
+      { "path": "/jobs/:slug", "component": "JobDetailPage", "access": "public" },
+      { "path": "/employers/:id", "component": "EmployerPublicPage", "access": "public" },
+      { "path": "/login", "component": "LoginPage", "access": "public" },
+      { "path": "/login/verify", "component": "OtpVerifyPage", "access": "public" },
+      { "path": "/register", "component": "RegisterPage", "access": "public" },
+      { "path": "/about|/contact|/privacy|/terms", "component": "StaticContentPage", "access": "public" },
+
+      { "path": "/dashboard", "component": "JobseekerDashboard", "access": "JOBSEEKER" },
+      { "path": "/profile", "component": "JobseekerProfilePage", "access": "JOBSEEKER" },
+      { "path": "/applications", "component": "MyApplicationsPage", "access": "JOBSEEKER" },
+      { "path": "/saved-jobs", "component": "SavedJobsPage", "access": "JOBSEEKER" },
+      { "path": "/notifications", "component": "NotificationsPage", "access": "user" },
+
+      { "path": "/employer/dashboard", "component": "EmployerDashboard", "access": "EMPLOYER" },
+      { "path": "/employer/jobs", "component": "EmployerJobsPage", "access": "EMPLOYER" },
+      { "path": "/employer/jobs/new", "component": "JobPostWizard", "access": "EMPLOYER" },
+      { "path": "/employer/jobs/:id/edit", "component": "JobEditPage", "access": "EMPLOYER" },
+      { "path": "/employer/jobs/:id/applications", "component": "ApplicantPipelinePage", "access": "EMPLOYER" },
+      { "path": "/employer/profile", "component": "EmployerProfilePage", "access": "EMPLOYER" },
+      { "path": "/employer/notifications", "component": "NotificationsPage", "access": "EMPLOYER" },
+
+      { "path": "/admin", "component": "AdminOverview", "access": "ADMIN" },
+      { "path": "/admin/users", "component": "AdminUsersPage", "access": "ADMIN" },
+      { "path": "/admin/jobs", "component": "AdminJobsModerationPage", "access": "ADMIN" },
+      { "path": "/admin/employers", "component": "AdminEmployerVerificationPage", "access": "ADMIN" },
+      { "path": "/admin/reports", "component": "AdminReportsPage", "access": "ADMIN" },
+      { "path": "/admin/audit-logs", "component": "AdminAuditLogsPage", "access": "ADMIN" }
+    ],
+    "feature_slices": [
+      "features/auth: authSlice, useAuth, OtpInput, GuardedRoute",
+      "features/jobs: jobsApi (RTK Query), JobCard, JobFilters, JobMapView, JobDetail",
+      "features/applications: applicationsApi, ApplicationStatusTimeline, ApplicantKanban",
+      "features/notifications: notificationsApi, useWebSocketNotifications, NotificationBell",
+      "features/employer: employerApi, JobPostWizard (3 steps: details, location, review)",
+      "features/admin: adminApi, ModerationQueue, ReportsInbox, AnalyticsCharts",
+      "features/uploads: usePresignedUpload hook"
+    ],
+    "shared_components": [
+      "components/layout/Header (role-aware), Footer, Sidebar",
+      "components/maps/MapView (Leaflet), LocationPicker, useGeolocation",
+      "components/ui/* (shadcn)",
+      "components/forms/FormField, FileDropzone",
+      "components/feedback/Toast, ErrorBoundary, EmptyState, Skeletons"
+    ],
+    "key_hooks": ["useAuth", "useGeolocation", "useDebounce", "useInfiniteJobs", "useWebSocketNotifications", "usePresignedUpload", "useRoleGuard"],
+    "api_layer": "Axios instance with interceptors: attach access token, on 401 attempt /auth/refresh once, on success retry; queue concurrent requests during refresh.",
+    "websocket": "socket via SockJS+STOMP using JWT in CONNECT headers; reconnect with backoff; subscribes to /user/queue/notifications and dispatches Redux action.",
+    "performance": "Route-level code splitting, image lazy loading, RTK Query cache, memoization, virtualized lists for long results",
+    "accessibility": "WCAG 2.1 AA: semantic landmarks, focus trap in dialogs, prefers-reduced-motion, color contrast tokens, keyboard nav for kanban and map markers"
+  },
+
+  "test_plan": {
+    "principles": [
+      "Backend: JUnit 5 + Mockito + AssertJ + Testcontainers (PostGIS + Redis) is mandatory for every backend change.",
+      "Frontend: Vitest + React Testing Library for units; Playwright for every UI change covering happy + key error paths.",
+      "Coverage gates enforced in CI: backend ≥80% line / ≥70% branch (JaCoCo); frontend ≥75% statements (V8/c8)."
+    ],
+    "backend_tests": {
+      "unit": [
+        "OtpService: generate/hash/verify, attempt limits, TTL",
+        "JwtService: signing, validation, expiry, role claim",
+        "JobSearchSpecification / native query builder",
+        "ApplicationStateMachine: legal vs illegal transitions",
+        "RateLimiter (Bucket4j config) - mocked Redis",
+        "Mappers (MapStruct) round-trip"
+      ],
+      "slice": [
+        "@WebMvcTest for AuthController, JobController, ApplicationController, AdminController with MockMvc + @MockBean services",
+        "@DataJpaTest for JobRepository geo queries (Testcontainers PostGIS)"
+      ],
+      "integration": [
+        "@SpringBootTest with Testcontainers: full auth flow (request OTP, verify, refresh, logout)",
+        "Job lifecycle: create -> moderate APPROVE -> publish -> search returns it -> apply -> status changes -> notification persisted",
+        "Geo search correctness: seeds 100 jobs across cities, asserts ST_DWithin filtering and ordering by distance",
+        "Rate-limit integration: 11th /auth/otp/request returns 429",
+        "WebSocket: STOMP client subscribes; service publish triggers receive within 2s"
+      ],
+      "security": [
+        "JWT tampering returns 401",
+        "JOBSEEKER cannot access /employers/me/jobs (403)",
+        "Cross-tenant: employer A cannot read employer B's job applications (403)",
+        "OTP brute force: 6th wrong attempt locks token",
+        "SQL-injection probes on search ?q='; DROP TABLE -- (parameterized -> safe)",
+        "XSS in job description sanitized server-side"
+      ],
+      "fixtures": "TestDataFactory + @Sql seeds; Faker for names; predefined geo points (Mumbai, Bangalore, Delhi, Pune, Hyderabad)"
+    },
+    "frontend_tests": {
+      "unit": [
+        "OtpInput (paste, autofocus, masking)",
+        "JobCard (distance formatting, status badge)",
+        "Form schemas (zod) edge cases",
+        "authSlice reducers and refresh-token flow",
+        "useGeolocation permission states"
+      ],
+      "e2e_playwright": [
+        "auth.spec.ts: register -> OTP request -> verify -> redirected to dashboard",
+        "jobseeker-search.spec.ts: search nearby, apply filters, open detail, save job",
+        "jobseeker-apply.spec.ts: apply to job, see in My Applications, withdraw",
+        "employer-post.spec.ts: create job via wizard with map picker, submit for review",
+        "employer-pipeline.spec.ts: review applicants, change status (kanban), notification received",
+        "admin-moderation.spec.ts: approve job, reject job with notes",
+        "admin-reports.spec.ts: triage report, resolve",
+        "notifications.spec.ts: realtime WS push appears in NotificationBell",
+        "a11y.spec.ts: axe-core scan on top 5 pages with 0 critical violations",
+        "visual-regression.spec.ts: screenshots for landing, search, job detail, dashboards"
+      ],
+      "ci_browsers": ["chromium", "firefox", "webkit"]
+    },
+    "performance_tests": {
+      "tool": "k6",
+      "scenarios": [
+        "Search: 200 vus, 5 min, p95 < 300ms",
+        "Auth: 50 vus OTP request -> verify, p95 < 250ms",
+        "Apply: 100 vus apply to random jobs, p95 < 400ms"
+      ],
+      "gate": "Run on demand in CI (manual workflow); break build if p95 regresses >20% vs baseline."
+    },
+    "security_tests_ci": ["Trivy image scan (HIGH/CRITICAL fail)", "OWASP dependency-check (CVSS>=7 fail)", "gitleaks (secrets)", "CodeQL (SAST)"],
+    "qa_definition_of_done": [
+      "All unit + integration + E2E green",
+      "Coverage thresholds met",
+      "No new HIGH/CRITICAL vulns",
+      "OpenAPI updated for any new/changed endpoint",
+      "Migration runs cleanly forward + on existing seeded DB",
+      "Manual smoke checklist signed off on staging"
+    ]
+  },
+
+  "deploy_plan": {
+    "environments": [
+      { "name": "local", "stack": "docker-compose", "data": "ephemeral, seeded" },
+      { "name": "staging", "stack": "Kubernetes (single small cluster)", "url": "staging.nearjobs.example", "data": "anonymized seed" },
+      { "name": "production", "stack": "Kubernetes HA", "url": "nearjobs.example" }
+    ],
+    "docker": {
+      "backend_dockerfile": "Multi-stage: maven:3.9-eclipse-temurin-17 -> eclipse-temurin:17-jre-jammy; non-root user; layered jar; HEALTHCHECK against /actuator/health/liveness; tini as PID 1.",
+      "frontend_dockerfile": "Multi-stage: node:20-alpine build -> nginx:1.27-alpine; copy dist; custom nginx.conf with SPA fallback, gzip, cache headers, /api proxy in dev only.",
+      "compose_dev": "postgres(postgis/postgis:16-3.4), redis:7-alpine, minio, mailhog, backend, frontend; volumes for pg + minio; healthchecks; .env loaded.",
+      "compose_prod_template": "Same shape but uses managed services (RDS, ElastiCache, S3, SES) via env."
+    },
+    "kubernetes": {
+      "namespace_strategy": "nearjobs-staging, nearjobs-prod",
+      "manifests": [
+        "Deployment: backend (replicas=2 staging, 3+ prod), frontend (replicas=2)",
+        "Service: ClusterIP for backend (8080) + WS port; ClusterIP for frontend (80)",
+        "Ingress: Nginx ingress with TLS via cert-manager; routes / -> frontend, /api -> backend, /ws -> backend (sticky session, websocket annotations)",
+        "ConfigMap: non-secret config (CORS_ALLOWED_ORIGINS, FRONTEND_BASE_URL, log level)",
+        "Secret: DB creds, JWT_SECRET, Twilio, SMTP, S3 keys, Sentry DSN (created via sealed-secrets or external-secrets)",
+        "HPA: backend min=2 max=10, target CPU 70% + custom metric requests/s",
+        "PDB: minAvailable=1 backend",
+        "NetworkPolicy: deny-all default; allow ingress->backend, backend->postgres/redis/s3 egress, frontend ingress only",
+        "ServiceMonitor (Prometheus Operator): scrape /actuator/prometheus",
+        "CronJob: nightly pg_dump to S3; hourly job-expiry sweep (also runs in-app as scheduler; CronJob is safety net)"
+      ],
+      "helm_chart": "charts/nearjobs/{Chart.yaml, values.yaml, values-staging.yaml, values-prod.yaml, templates/...}; values include image tags, replica counts, ingress hosts, resource limits, env via existing Secret references."
+    },
+    "ci_cd_pipelines": {
+      "backend-ci.yml": "checkout -> setup-java 17 -> cache .m2 -> mvn -B verify (Testcontainers) -> upload jacoco to Codecov -> build & push image to GHCR with sha and semver tags",
+      "frontend-ci.yml": "checkout -> setup-node 20 -> npm ci -> npm run lint -> tsc --noEmit -> vitest run --coverage -> npm run build -> npx playwright install --with-deps -> npm run test:e2e (chromium+firefox+webkit) -> upload reports -> build & push image",
+      "security.yml": "Trivy scan images, OWASP dep-check (Maven + npm), gitleaks, CodeQL (java + javascript)",
+      "deploy-staging.yml": "On push to develop: helm upgrade --install nearjobs charts/nearjobs -f values-staging.yaml --set image.tag=$SHA --namespace nearjobs-staging; smoke test against staging URL",
+      "deploy-prod.yml": "On version tag (vX.Y.Z) with manual approval environment: helm upgrade with values-prod.yaml; pre-deploy DB migration via Flyway init container; post-deploy smoke + synthetic checks; auto-rollback on failed readiness"
+    },
+    "release_strategy": {
+      "type": "Rolling deploy with readiness probes (/actuator/health/readiness)",
+      "db_migrations": "Forward-only Flyway with backward-compatible windows: add columns nullable, dual-write, backfill, then make NOT NULL in next release",
+      "feature_flags": "Simple env-driven flags (e.g., RECOMMENDATIONS_ENABLED) until a flag service is added",
+      "rollback": "helm rollback / kubectl rollout undo; DB never auto-rolled back; hot-fix forward migration if needed"
+    },
+    "backup_dr": {
+      "rpo": "15 min (WAL archiving)",
+      "rto": "1 hour",
+      "backups": "Nightly pg_dump to S3 (encrypted, 30-day retention) + continuous WAL archive (7-day PITR)",
+      "restore_drill": "Quarterly restore-to-staging exercise; documented runbook"
+    }
+  },
+
+  "implementation_phases": [
+    {
+      "id": "P0",
+      "name": "Foundation & Repo Scaffolding",
+      "branch": "feature/nearjobs-foundation",
+      "owner": "nearjobs-worker",
+      "depends_on": [],
+      "tasks": [
+        "Initialize monorepo structure (backend/, frontend/, infra/, docs/, scripts/, .github/)",
+        "Backend Maven project (Spring Boot 3.2, Java 17), application.yml profiles (dev/staging/prod), Flyway, Hibernate Spatial",
+        "Frontend Vite+React+TS+Tailwind+shadcn scaffolding, ESLint, Prettier, Husky, commitlint",
+        "docker-compose dev: postgres+postgis, redis, minio, mailhog",
+        "Base GitHub Actions workflows (lint + build) on PR",
+        ".env.example for both apps; README with quickstart",
+        "Logback JSON encoder + correlation ID filter",
+        "GlobalExceptionHandler returning RFC7807 ProblemDetail",
+        "OpenAPI/Swagger UI wired"
+      ],
+      "qa_gates": ["compose up clean", "mvn -q -DskipTests verify ok", "npm run build ok", "CI green"]
+    },
+    {
+      "id": "P1",
+      "name": "Database Schema & Migrations",
+      "branch": "feature/nearjobs-foundation (continuation) -> merge with P0",
+      "depends_on": ["P0"],
+      "tasks": [
+        "Author Flyway migrations V1..V10 per database_design",
+        "Create JPA @Entity classes for all tables with Hibernate Spatial Point type",
+        "MapStruct mappers entity<->DTO",
+        "TestDataFactory + Testcontainers PostGIS test base class",
+        "Repository tests for Job geo queries"
+      ],
+      "qa_gates": ["mvn verify with Testcontainers passes", "Migrations idempotent on rerun against existing DB"]
+    },
+    {
+      "id": "P2",
+      "name": "Auth Module (OTP + JWT + Refresh Rotation)",
+      "branch": "feature/nearjobs-auth",
+      "depends_on": ["P1"],
+      "tasks": [
+        "OtpService (Redis primary, DB audit), TwilioSmsSender + EmailOtpSender with strategy pattern + dev no-op",
+        "JwtService (HS256, 15-min access), RefreshTokenService (SHA-256 hashed, single-use rotation)",
+        "AuthController endpoints per api_contract.auth",
+        "JwtAuthenticationFilter + SecurityConfig (stateless), CORS, security headers",
+        "Bucket4j Redis rate-limit filter wired for /auth/* and /auth/otp/request",
+        "AuditLog AOP aspect on auth events",
+        "Email templates (Thymeleaf) for OTP + welcome",
+        "Tests: unit (services), slice (controllers), integration (full flow), security (tampering, brute force, rate limit)"
+      ],
+      "qa_gates": ["≥80% coverage in auth package", "All security tests pass", "OpenAPI updated"]
+    },
+    {
+      "id": "P3",
+      "name": "User Profiles & Storage (Uploads)",
+      "branch": "feature/nearjobs-user-profiles",
+      "depends_on": ["P2"],
+      "tasks": [
+        "User, JobseekerProfile, EmployerProfile services + controllers",
+        "S3 client (AWS SDK v2) + presigned URL service with MIME/size guard, kind-specific paths",
+        "Avatar / logo / resume / KYC upload endpoints (presigned URL flow)",
+        "Soft-delete + anonymization scheduler (runs daily)",
+        "Tests: unit + integration with MinIO Testcontainer"
+      ],
+      "qa_gates": ["Round-trip presigned upload test", "Soft-delete anonymization integration test"]
+    },
+    {
+      "id": "P4",
+      "name": "Jobs Module + Geospatial & Full-Text Search",
+      "branch": "feature/nearjobs-jobs-geosearch",
+      "depends_on": ["P3"],
+      "tasks": [
+        "Job entity with @Generated tsvector mapping + slug generation",
+        "JobService (CRUD, lifecycle, status transitions, validation, sanitization OWASP HTML)",
+        "JobSearchService: native query builder with geo + tsrank + recency scoring",
+        "View counter (Redis-debounced)",
+        "Job-expiry scheduler + safety-net K8s CronJob spec",
+        "Caching: Caffeine L1 for getById, Redis L2 for search-by-key (60s TTL)",
+        "Fraud-signal flagger (rule-based) writes moderation_notes",
+        "Tests: search correctness (distance ordering, text rank, filters), lifecycle, fraud rules, expiry"
+      ],
+      "qa_gates": ["p95 search <300ms with 10k seeded jobs (local k6 sanity)", "≥80% coverage in job package"]
+    },
+    {
+      "id": "P5",
+      "name": "Applications Module",
+      "branch": "feature/nearjobs-applications",
+      "depends_on": ["P4"],
+      "tasks": [
+        "ApplicationService with state machine (SUBMITTED -> VIEWED -> SHORTLISTED -> INTERVIEW_SCHEDULED -> HIRED|REJECTED; WITHDRAW pre-HIRED)",
+        "Duplicate prevention via DB unique + 409 Conflict mapping",
+        "Status history append-only JSONB + audit log",
+        "Endpoints per api_contract.applications",
+        "Domain events: ApplicationSubmittedEvent, ApplicationStatusChangedEvent",
+        "Tests: legal/illegal transitions, duplicate, withdrawal rules, ownership checks"
+      ],
+      "qa_gates": ["State-machine unit tests exhaustive", "Cross-tenant 403 tests pass"]
+    },
+    {
+      "id": "P6",
+      "name": "Notifications (DB + Email + SMS + WebSocket)",
+      "branch": "feature/nearjobs-notifications",
+      "depends_on": ["P5"],
+      "tasks": [
+        "NotificationService with channel dispatchers (InApp, Email, Sms, Push-stub)",
+        "Spring WebSocket + STOMP/SockJS endpoint /ws/notifications, JWT handshake interceptor",
+        "Per-user queue /user/queue/notifications",
+        "Async @EventListener consumes ApplicationStatusChangedEvent, JobApprovedEvent, etc.",
+        "User notification preferences endpoints",
+        "Email templates (application-received, status-change, job-approved, job-rejected, password-reset)",
+        "Retry with exponential backoff via Spring Retry",
+        "Tests: dispatch routing per prefs, WS delivery integration, retry on transient failure"
+      ],
+      "qa_gates": ["WS integration test passes <2s", "Email rendering snapshot tests"]
+    },
+    {
+      "id": "P7",
+      "name": "Admin Moderation, Reports, Analytics, Audit",
+      "branch": "feature/nearjobs-admin",
+      "depends_on": ["P6"],
+      "tasks": [
+        "Job moderation endpoints (APPROVE/REJECT with notes -> notification)",
+        "Employer KYC verification endpoints",
+        "Reports submission + admin triage",
+        "User suspension cascades (auto-pause employer jobs; block jobseeker apply)",
+        "Analytics overview query (DAU/MAU, jobs, applications, hires, top cities/skills, conversion funnel)",
+        "Audit log query endpoint with filters",
+        "Tests: cascade behavior, ADMIN-only access, analytics correctness on seeded data"
+      ],
+      "qa_gates": ["RBAC enforced (403 for non-admin)", "Cascade tests green"]
+    },
+    {
+      "id": "P8",
+      "name": "Frontend - Public + Auth + Layout",
+      "branch": "feature/nearjobs-frontend-public",
+      "depends_on": ["P2"],
+      "parallel_with": ["P4", "P5"],
+      "tasks": [
+        "Router skeleton, ProtectedRoute, RoleGuard",
+        "Axios client with token attach + refresh interceptor (single-flight queue)",
+        "authSlice + RTK Query authApi",
+        "Pages: Landing, Jobs search (with map), Job detail, Employer public, Login, OTP verify, Register, static",
+        "Leaflet MapView + LocationPicker + useGeolocation",
+        "i18n bootstrap (en, hi)",
+        "Vitest unit tests; Playwright auth.spec.ts + jobseeker-search.spec.ts"
+      ],
+      "qa_gates": ["Playwright auth + search specs green on chromium+firefox+webkit", "axe scan: 0 critical"]
+    },
+    {
+      "id": "P9",
+      "name": "Frontend - Jobseeker",
+      "branch": "feature/nearjobs-frontend-jobseeker",
+      "depends_on": ["P8", "P5"],
+      "tasks": [
+        "Dashboard (recommendations + recent applications)",
+        "Profile editor with skills, location, resume upload (presigned)",
+        "My Applications with status timeline",
+        "Saved Jobs",
+        "Notifications page + bell with WS live updates",
+        "Playwright: jobseeker-apply, notifications.spec.ts"
+      ],
+      "qa_gates": ["E2E green", "Lighthouse perf ≥85 on dashboard"]
+    },
+    {
+      "id": "P10",
+      "name": "Frontend - Employer",
+      "branch": "feature/nearjobs-frontend-employer",
+      "depends_on": ["P8", "P7"],
+      "tasks": [
+        "Employer dashboard with stats charts",
+        "Job list & job post wizard (3 steps, map picker, validation with zod)",
+        "Job edit",
+        "Applicant pipeline kanban with drag-drop status changes",
+        "Profile + verification document upload",
+        "Playwright: employer-post, employer-pipeline"
+      ],
+      "qa_gates": ["E2E green", "Kanban accessible via keyboard"]
+    },
+    {
+      "id": "P11",
+      "name": "Frontend - Admin",
+      "branch": "feature/nearjobs-frontend-admin",
+      "depends_on": ["P8", "P7"],
+      "tasks": [
+        "Admin overview with charts (Recharts)",
+        "Users management table",
+        "Jobs moderation queue with bulk actions",
+        "Employer verification queue",
+        "Reports inbox",
+        "Audit logs viewer with filters",
+        "Playwright: admin-moderation, admin-reports"
+      ],
+      "qa_gates": ["E2E green", "ADMIN role gate verified"]
+    },
+    {
+      "id": "P12",
+      "name": "Observability, Performance, Hardening",
+      "branch": "feature/nearjobs-deploy (subset)",
+      "depends_on": ["P7", "P11"],
+      "tasks": [
+        "Micrometer custom metrics (jobs_created_total, applications_total, otp_sent_total, search_latency_seconds)",
+        "OpenTelemetry agent config; Sentry SDK backend + frontend with release tags",
+        "Grafana dashboards JSON committed under infra/grafana/",
+        "Prometheus alert rules (5xx rate, p95, DB pool, OTP failure)",
+        "k6 perf scripts under scripts/k6/ + manual workflow",
+        "Penetration smoke checklist: auth tampering, IDOR probes, header checks"
+      ],
+      "qa_gates": ["k6 baseline meets targets (p95 search<300ms, p95 api<200ms)", "All alert rules render in Grafana"]
+    },
+    {
+      "id": "P13",
+      "name": "Deployment - Docker, Kubernetes, Helm, CI/CD",
+      "branch": "feature/nearjobs-deploy",
+      "depends_on": ["P12"],
+      "tasks": [
+        "Multi-stage prod Dockerfiles for backend + frontend (non-root, healthcheck)",
+        "docker-compose.prod.yml template",
+        "k8s manifests (deployments, services, ingress, hpa, pdb, networkpolicy, servicemonitor, cronjobs)",
+        "Helm chart charts/nearjobs with values-staging/prod",
+        "GitHub Actions: backend-ci, frontend-ci, security, deploy-staging, deploy-prod (manual approval)",
+        "Backup CronJob (pg_dump to S3) + WAL archiving config doc",
+        "Runbooks: deploy, rollback, restore, on-call"
+      ],
+      "qa_gates": ["helm lint + helm template clean", "Staging deploy from develop succeeds end-to-end", "Smoke tests on staging green"]
+    },
+    {
+      "id": "P14",
+      "name": "Documentation, Seed Data & Release",
+      "branch": "feature/nearjobs-platform (final integration)",
+      "depends_on": ["P13"],
+      "tasks": [
+        "README, ARCHITECTURE (with mermaid C4), API (swagger link + curl examples), DEVELOPMENT, DEPLOYMENT, SECURITY, CONTRIBUTING, DATABASE, CHANGELOG",
+        "V99__seed.sql (gated by 'seed' profile) per spec.seed_data",
+        "Final cross-browser Playwright suite + a11y + visual regression baselines",
+        "Tag v1.0.0; deploy-prod workflow with manual approval"
+      ],
+      "qa_gates": ["All CI workflows green", "Coverage thresholds met", "No HIGH/CRITICAL vulns", "Runbook dry-run completed"]
+    }
+  ],
+
+  "task_graph": {
+    "nodes": ["P0","P1","P2","P3","P4","P5","P6","P7","P8","P9","P10","P11","P12","P13","P14"],
+    "edges": [
+      ["P0","P1"],
+      ["P1","P2"],
+      ["P2","P3"],
+      ["P3","P4"],
+      ["P4","P5"],
+      ["P5","P6"],
+      ["P6","P7"],
+      ["P2","P8"],
+      ["P5","P9"], ["P8","P9"],
+      ["P7","P10"], ["P8","P10"],
+      ["P7","P11"], ["P8","P11"],
+      ["P7","P12"], ["P11","P12"],
+      ["P12","P13"],
+      ["P13","P14"]
+    ],
+    "critical_path": "P0 -> P1 -> P2 -> P3 -> P4 -> P5 -> P6 -> P7 -> P12 -> P13 -> P14",
+    "parallelizable": [
+      "P8 can start once P2 is in review (parallel with P3-P5)",
+      "P9, P10, P11 can run in parallel after their backend deps land",
+      "Docs (P14) authored incrementally during all phases"
+    ]
+  },
+
+  "risk_register": [
+    { "risk": "PostGIS query performance regressions at scale", "mitigation": "GIST + composite indexes; verified with k6 + EXPLAIN ANALYZE on seeded 100k jobs; query plan tests" },
+    { "risk": "OTP SMS cost / abuse", "mitigation": "Per-phone + per-IP rate limits, captcha (hCaptcha) on /auth/otp/request after threshold (flag-gated)" },
+    { "risk": "WebSocket scaling on multi-instance backend", "mitigation": "Use simple broker initially; document path to RabbitMQ/Redis broker relay for horizontal scale" },
+    { "risk": "PII leakage via logs", "mitigation": "Logback masking patterns for phone/email; review checklist; CodeQL custom queries" },
+    { "risk": "Resume malware uploads", "mitigation": "MIME + magic-byte validation; size cap 5MB; ClamAV scanner stub with hook for prod" },
+    { "risk": "Migration drift", "mitigation": "Flyway forward-only with compatibility windows; CI runs migrations against snapshot of staging schema" },
+    { "risk": "Cross-tenant data leak (IDOR)", "mitigation": "Service-layer ownership checks + dedicated security tests per resource" }
+  ],
+
+  "definition_of_done_global": [
+    "Code on feature branch with PR; no direct push to main",
+    "JUnit covers backend changes (≥80% line / ≥70% branch in touched packages)",
+    "Playwright covers UI changes (happy + key error paths)",
+    "OpenAPI updated for any API change",
+    "Flyway migration is forward-only + tested",
+    "No HIGH/CRITICAL vulns from Trivy/OWASP/gitleaks",
+    "Docs updated (README/ARCHITECTURE/API/DEPLOYMENT as applicable)",
+    "CI fully green",
+    "Reviewed by ≥1 reviewer",
+    "Staging smoke checklist signed off before prod tag"
+  ],
+
+  "scope_preserved": true,
+  "scope_items_covered": [
+    "Spring Boot backend (modular monolith)",
+    "React frontend (Vite + TS)",
+    "PostgreSQL with PostGIS + Flyway",
+    "JWT auth + refresh rotation",
+    "OTP login (SMS + email)",
+    "Roles: Jobseeker / Employer / Admin",
+    "Geospatial nearby job discovery (PostGIS + scoring)",
+    "Job posting full lifecycle (DRAFT->PENDING_REVIEW->ACTIVE->PAUSED/CLOSED/REJECTED + expiry)",
+    "Applications full lifecycle + employer pipeline",
+    "Notifications (in-app/WebSocket + email + SMS + prefs)",
+    "Admin moderation (jobs, KYC, reports, analytics, audit)",
+    "Docker (dev compose + prod multi-stage)",
+    "CI/CD (GitHub Actions: build/test/security/deploy)",
+    "Tests (JUnit + Testcontainers + Vitest + Playwright)",
+    "Deployment (k8s manifests + Helm + Nginx ingress + cert-manager + HPA/PDB)",
+    "Real business logic (search ranking, recommendations, fraud signals, expiry, audit)",
+    "Refresh token rotation + revocation",
+    "Rate limiting (Bucket4j + Redis)",
+    "Audit logging",
+    "Observability (Prometheus, Grafana, Loki, Sentry, OpenTelemetry)",
+    "Object storage with presigned URLs",
+    "i18n (en, hi) + WCAG 2.1 AA",
+    "GDPR/DPDP export + anonymized soft-delete",
+    "Caffeine + Redis caching",
+    "Seed data"
+  ],
+
+  "next_step": {
+    "handoff_to": "nearjobs-worker",
+    "instruction": "Implement phases P0..P14 in order (with allowed parallelization per task_graph) on dedicated feature branches that all merge into feature/nearjobs-platform. Output JSON status first. Backend changes require JUnit (≥80% line / ≥70% branch in touched packages). UI changes require Playwright (happy + key error paths). No direct push to main. No destructive ops without approval. QA gates per phase must pass before merge. Use SPEC.json + ARCHITECTURE.json as the source of truth.",
+    "artifacts": {
+      "spec": "/Users/nanofactory/ai-sdlc-factory/projects/nearjobs/SPEC.json",
+      "architecture": "/Users/nanofactory/ai-sdlc-factory/projects/nearjobs/ARCHITECTURE.json",
+      "summary": "/Users/nanofactory/ai-sdlc-factory/projects/nearjobs/docs/ARCHITECTURE.md"
+    }
+  }
+}

@@ -1,0 +1,163 @@
+spring:
+  application:
+    name: nearjobs-backend
+  profiles:
+    active: ${APP_ENV:dev}
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/nearjobs}
+    username: ${POSTGRES_USER:nearjobs}
+    password: ${POSTGRES_PASSWORD:nearjobs_dev_password}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      idle-timeout: 30000
+      connection-timeout: 10000
+      pool-name: NearJobsHikariCP
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.spatial.dialect.postgis.PostgisDialect
+        jdbc:
+          time_zone: UTC
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+        format_sql: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    validate-on-migrate: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          starttls:
+            enable: ${SMTP_STARTTLS:false}
+
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 12MB
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+      indent-output: false
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+  servlet:
+    context-path: /
+  compression:
+    enabled: true
+  forward-headers-strategy: framework
+  error:
+    include-message: always
+    include-binding-errors: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: nearjobs-backend
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: alpha
+    tags-sorter: alpha
+
+logging:
+  pattern:
+    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-},%X{spanId:-}] %logger{36} - %msg%n'
+  level:
+    com.nearjobs: INFO
+    org.hibernate.SQL: WARN
+    org.springframework.security: INFO
+
+# ----- Application-specific config -----
+nearjobs:
+  api:
+    base-path: /api/v1
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    allowed-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+    allowed-headers: '*'
+    allow-credentials: true
+    max-age-seconds: 3600
+  jwt:
+    secret: ${JWT_SECRET:replace_me_with_a_256_bit_random_secret_value_for_local_dev_only}
+    access-ttl-minutes: ${JWT_ACCESS_TTL_MIN:15}
+    refresh-ttl-days: ${JWT_REFRESH_TTL_DAYS:30}
+    issuer: nearjobs
+  otp:
+    length: ${OTP_LENGTH:6}
+    ttl-minutes: ${OTP_TTL_MIN:10}
+    max-attempts: ${OTP_MAX_ATTEMPTS:5}
+    send-rate-per-hour: ${OTP_SEND_RATE_PER_HOUR:3}
+  ratelimit:
+    global-per-minute: 100
+    auth-per-minute: 10
+  twilio:
+    account-sid: ${TWILIO_ACCOUNT_SID:}
+    auth-token: ${TWILIO_AUTH_TOKEN:}
+    from: ${TWILIO_FROM:+10000000000}
+    provider: ${SMS_PROVIDER:mock}
+  mail:
+    from: ${MAIL_FROM:no-reply@nearjobs.local}
+  storage:
+    s3:
+      endpoint: ${S3_ENDPOINT:}
+      bucket: ${S3_BUCKET:nearjobs-dev}
+      access-key: ${S3_ACCESS_KEY:minioadmin}
+      secret-key: ${S3_SECRET_KEY:minioadmin}
+      region: ${S3_REGION:us-east-1}
+      path-style: ${S3_PATH_STYLE:true}
+      presigned-ttl-minutes: 15
+  search:
+    default-radius-km: 10
+    max-radius-km: 100
+    cache-ttl-seconds: 60
+  job:
+    default-expiry-days: 30
+  frontend:
+    base-url: ${FRONTEND_BASE_URL:http://localhost:5173}

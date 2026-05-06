@@ -1,0 +1,5 @@
+name: NearJobs
+slug: nearjobs
+workspace: /Users/nanofactory/ai-sdlc-factory/projects/nearjobs
+worker_agent: nearjobs-worker
+status: active

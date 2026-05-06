@@ -1,0 +1,25 @@
+{
+  "app": {
+    "title": "NearJobs",
+    "tagline": "Find jobs near you. Hire talent nearby."
+  },
+  "nav": {
+    "browseJobs": "Browse jobs",
+    "postJob":    "Post a job",
+    "login":      "Sign in",
+    "register":   "Sign up",
+    "dashboard":  "Dashboard",
+    "logout":     "Sign out"
+  },
+  "home": {
+    "heroTitle":   "Work that's close to home.",
+    "heroSubtitle":"NearJobs connects you with verified employers within walking distance — or anywhere you choose.",
+    "ctaFindJobs": "Find jobs near me",
+    "ctaPostJob":  "Post a job"
+  },
+  "errors": {
+    "generic":      "Something went wrong. Please try again.",
+    "unauthorized": "Please sign in to continue.",
+    "notFound":     "We couldn't find what you were looking for."
+  }
+}

@@ -1,0 +1,12 @@
+target/
+.idea/
+*.iml
+.vscode/
+.git/
+.gitignore
+README.md
+*.log
+node_modules/
+.env
+.env.*
+!.env.example
