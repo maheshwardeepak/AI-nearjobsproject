@@ -31,12 +31,12 @@ public class JobSearchRepositoryImpl implements JobSearchRepository {
             FROM jobs j
             JOIN employer_profiles e ON e.id = j.employer_id
             WHERE j.status = 'ACTIVE'
-              AND ST_DWithin(j.location, ST_MakePoint(:lng, :lat)::geography, :radiusMeters)
-              AND (:jobType   IS NULL OR j.job_type   = :jobType)
-              AND (:workMode  IS NULL OR j.work_mode  = :workMode)
+              AND ST_DWithin(j.location, CAST(ST_MakePoint(:lng, :lat) AS geography), :radiusMeters)
+              AND (CAST(:jobType AS text) IS NULL OR j.job_type = CAST(:jobType AS text))
+              AND (CAST(:workMode AS text) IS NULL OR j.work_mode = CAST(:workMode AS text))
               AND (:salaryMin IS NULL OR j.salary_max IS NULL OR j.salary_max >= :salaryMin)
-              AND (:keyword   IS NULL OR :keyword = ''
-                   OR j.search_vector @@ plainto_tsquery('simple', :keyword))
+              AND (CAST(:keyword AS text) IS NULL OR CAST(:keyword AS text) = ''
+                   OR j.search_vector @@ plainto_tsquery('simple', CAST(:keyword AS text)))
             """;
 
     @Override
@@ -55,10 +55,10 @@ public class JobSearchRepositoryImpl implements JobSearchRepository {
                   j.id, j.slug, j.title, j.city, j.job_type, j.work_mode,
                   j.salary_min, j.salary_max, j.currency,
                   e.id AS employer_id, e.company_name,
-                  ST_Distance(j.location, ST_MakePoint(:lng, :lat)::geography) AS distance_m,
+                  ST_Distance(j.location, CAST(ST_MakePoint(:lng, :lat) AS geography)) AS distance_m,
                   CASE
                     WHEN :keyword IS NULL OR :keyword = '' THEN 0
-                    ELSE ts_rank_cd(j.search_vector, plainto_tsquery('simple', :keyword))
+                    ELSE ts_rank_cd(j.search_vector, plainto_tsquery('simple', CAST(:keyword AS text)))
                   END AS relevance,
                   j.published_at
                 """ + BASE_FROM + """
@@ -67,11 +67,11 @@ public class JobSearchRepositoryImpl implements JobSearchRepository {
                     0.4 * COALESCE(
                       CASE
                         WHEN :keyword IS NULL OR :keyword = '' THEN 0
-                        ELSE ts_rank_cd(j.search_vector, plainto_tsquery('simple', :keyword))
+                        ELSE ts_rank_cd(j.search_vector, plainto_tsquery('simple', CAST(:keyword AS text)))
                       END, 0
                     ) +
                     0.4 * (1.0 - LEAST(
-                      ST_Distance(j.location, ST_MakePoint(:lng, :lat)::geography) / NULLIF(:radiusMeters, 0),
+                      ST_Distance(j.location, CAST(ST_MakePoint(:lng, :lat) AS geography)) / NULLIF(:radiusMeters, 0),
                       1.0)) +
                     0.2 * (1.0 / (1.0 + EXTRACT(EPOCH FROM (NOW() - COALESCE(j.published_at, j.created_at))) / 86400.0))
                   ) DESC

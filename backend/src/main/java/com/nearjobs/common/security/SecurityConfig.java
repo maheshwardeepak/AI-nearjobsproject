@@ -2,6 +2,7 @@ package com.nearjobs.common.security;
 
 import com.nearjobs.common.config.AppProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -62,7 +63,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(
             final HttpSecurity http,
-            final CorsConfigurationSource corsSource,
+            @Qualifier("corsConfigurationSource") final CorsConfigurationSource corsSource,
             final AppProperties props,
             final AuthenticationEntryPoint entryPoint,
             final AccessDeniedHandler accessDeniedHandler,

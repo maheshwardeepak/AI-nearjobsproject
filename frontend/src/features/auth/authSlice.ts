@@ -3,13 +3,17 @@ import type { PayloadAction } from '@reduxjs/toolkit';
 
 export type Role = 'JOBSEEKER' | 'EMPLOYER' | 'ADMIN';
 
-export interface AuthUser {
+export type AuthUser = {
   id: string;
-  fullName?: string;
+  phone?: string;
   email?: string;
-  phone: string;
-  role: Role;
-}
+  fullName?: string;
+  role: "JOBSEEKER" | "EMPLOYER" | "ADMIN";
+  status?: string;
+  phoneVerified?: boolean;
+  emailVerified?: boolean;
+  locale?: string;
+};
 
 export interface AuthState {
   user: AuthUser | null;

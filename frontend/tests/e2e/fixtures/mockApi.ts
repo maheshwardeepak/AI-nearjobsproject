@@ -1,62 +1,56 @@
 import type { Page, Route } from '@playwright/test';
+import type { AuthUser } from "../../../src/features/auth/authSlice";
 
-/**
- * Lightweight in-memory mock for the NearJobs backend used by Playwright
- * tests. Routes are matched against {@code /api/v1/...} URLs and resolved
- * with hand-crafted JSON. Mutations update the mock state so subsequent
- * GETs reflect the change — enough fidelity for end-to-end UI flow tests
- * without standing up the real backend.
- */
-export interface MockState {
-  user: ReturnType<typeof seekerUser>;
-  notifications: { count: number };
-  applications: Array<Record<string, unknown>>;
-  savedJobs: Array<Record<string, unknown>>;
-  jobs: Array<Record<string, unknown>>;
-  reports: Array<Record<string, unknown>>;
-}
 
-export function seekerUser() {
-  return {
-    id: '11111111-1111-1111-1111-111111111111',
-    phone: '+919900099999',
-    email: 'seeker@nj.test',
-    fullName: 'Test Seeker',
-    role: 'JOBSEEKER' as const,
-    status: 'ACTIVE' as const,
-    phoneVerified: true,
-    emailVerified: false,
-    locale: 'en',
+export const seekerUser = (): AuthUser => ({
+  id: 'jobseeker-1',
+  phone: '+919900000001',
+  email: 'jobseeker@nearjobs.local',
+  fullName: 'Job Seeker',
+  role: 'JOBSEEKER',
+  status: 'ACTIVE',
+  phoneVerified: true,
+  emailVerified: true,
+  locale: 'en'
+});
+
+export const employerUser = (): AuthUser => ({
+  id: 'employer-1',
+  phone: '+919900000002',
+  email: 'employer@nearjobs.local',
+  fullName: 'Employer User',
+  role: 'EMPLOYER',
+  status: 'ACTIVE',
+  phoneVerified: true,
+  emailVerified: true,
+  locale: 'en'
+});
+
+export const adminUser = (): AuthUser => ({
+  id: 'admin-1',
+  phone: '+919900000003',
+  email: 'admin@nearjobs.local',
+  fullName: 'Admin User',
+  role: 'ADMIN',
+  status: 'ACTIVE',
+  phoneVerified: true,
+  emailVerified: true,
+  locale: 'en'
+});
+
+
+type MockState = {
+  user: AuthUser;
+  me: AuthUser;
+  jobs: any[];
+  applications: any[];
+  savedJobs: any[];
+  reports: any[];
+  notifications: {
+    count: number;
+    items?: any[];
   };
-}
-
-export function employerUser() {
-  return {
-    id: '22222222-2222-2222-2222-222222222222',
-    phone: '+919900088888',
-    email: 'employer@nj.test',
-    fullName: 'Test Employer',
-    role: 'EMPLOYER' as const,
-    status: 'ACTIVE' as const,
-    phoneVerified: true,
-    emailVerified: true,
-    locale: 'en',
-  };
-}
-
-export function adminUser() {
-  return {
-    id: '33333333-3333-3333-3333-333333333333',
-    phone: '+919900077777',
-    email: 'admin@nj.test',
-    fullName: 'Test Admin',
-    role: 'ADMIN' as const,
-    status: 'ACTIVE' as const,
-    phoneVerified: true,
-    emailVerified: true,
-    locale: 'en',
-  };
-}
+};
 
 const BASE = '**/api/v1';
 
@@ -119,11 +113,17 @@ export async function installMocks(
   role: 'jobseeker' | 'employer' | 'admin' | 'anonymous' = 'jobseeker',
 ): Promise<MockState> {
   const state: MockState = {
+    me:
+      role === 'employer'
+        ? employerUser()
+        : role === 'admin'
+        ? adminUser()
+        : seekerUser(),
     user:
       role === 'employer'
-        ? (employerUser() as ReturnType<typeof seekerUser>)
+        ? employerUser()
         : role === 'admin'
-        ? (adminUser() as ReturnType<typeof seekerUser>)
+        ? adminUser()
         : seekerUser(),
     notifications: { count: 2 },
     applications: [],
@@ -204,7 +204,7 @@ export async function installMocks(
 
   // ---------- Jobs ----------
   await page.route(new RegExp(`${BASE.replace('**', '.*')}/jobs/search.*`), (r) =>
-    json(r, pageOf(state.jobs.map((j) => ({
+    json(r, pageOf(state.jobs.map((j: any) => ({
       id: j.id,
       slug: j.slug,
       title: j.title,
@@ -346,7 +346,7 @@ export async function installMocks(
     }),
   );
 
-  await page.route(`${BASE}/admin/jobs**`, (r) => json(r, pageOf(state.jobs.map((j) => ({ ...j, status: 'PENDING_REVIEW' })))));
+  await page.route(`${BASE}/admin/jobs**`, (r) => json(r, pageOf(state.jobs.map((j: any) => ({ ...j, status: 'PENDING_REVIEW' })))));
   await page.route(`${BASE}/admin/users**`, (r) => json(r, pageOf([state.user])));
   await page.route(`${BASE}/admin/reports**`, (r) => json(r, pageOf(state.reports)));
 
@@ -363,7 +363,7 @@ export async function installMocks(
  * authenticated as the given user. The tokens themselves are never
  * inspected by the mock backend, so any string works.
  */
-export async function authenticate(page: Page, user: ReturnType<typeof seekerUser>) {
+export async function authenticate(page: Page, user: AuthUser) {
   await page.addInitScript((u) => {
     window.localStorage.setItem(
       'nj.auth',

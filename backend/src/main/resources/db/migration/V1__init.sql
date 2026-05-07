@@ -49,6 +49,9 @@ CREATE TABLE users (
     CONSTRAINT chk_users_role   CHECK (role   IN ('JOBSEEKER','EMPLOYER','ADMIN')),
     CONSTRAINT chk_users_status CHECK (status IN ('ACTIVE','SUSPENDED','DELETED'))
 );
+
+
+
 CREATE INDEX idx_users_role           ON users (role);
 CREATE INDEX idx_users_status         ON users (status);
 CREATE INDEX idx_users_email          ON users (email);
@@ -157,12 +160,7 @@ CREATE TABLE jobs (
     expires_at         TIMESTAMPTZ,
     view_count         BIGINT          NOT NULL DEFAULT 0,
     application_count  INT             NOT NULL DEFAULT 0,
-    search_vector      TSVECTOR
-                       GENERATED ALWAYS AS (
-                           setweight(to_tsvector('simple', coalesce(title, '')), 'A') ||
-                           setweight(to_tsvector('simple', coalesce(array_to_string(skills_required, ' '), '')), 'B') ||
-                           setweight(to_tsvector('simple', coalesce(description, '')), 'C')
-                       ) STORED,
+    search_vector      TSVECTOR,
     created_at         TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     published_at       TIMESTAMPTZ,
